@@ -66,7 +66,7 @@ git checkout main -q
 git merge --ff-only upstream/main -q || { echo "main 无法快进（混入了本地提交？）"; git checkout develop -q; exit 1; }
 
 git checkout -b "$BR" develop -q
-echo "已建 $BR，开始合并 main…"
+echo "已建 ${BR}，开始合并 main…"
 if git merge main --no-edit -q; then
   echo "✅ 自动合并成功，无冲突"
 else
