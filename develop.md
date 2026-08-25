@@ -197,10 +197,29 @@ heimdall search "docker 部署"                          # 去掉 --no-explore�
 heimdall insert --title "标题" --body "结论正文" --keywords k1,k2
 ```
 
-### 在 Claude Code 里用
+### 在 Claude Code 里用（MCP 原生工具）
 
-已装 skill `~/.claude/skills/heimdall-recall/SKILL.md`。问「我以前是不是做过 X」
-或需要跨项目找东西时会自动触发，先查索引再决定要不要 grep。
+三个工具直接可调，不经 Bash：
+
+| 工具 | 作用 |
+|---|---|
+| `mcp__heimdall__kb_search` | 检索（`query`、`limit`） |
+| `mcp__heimdall__kb_insert` | 录入可复用结论（`title`、`body`、`keywords`） |
+| `mcp__heimdall__kb_sync` | 强制收敛索引（daemon 在跑时会直接返回「无需手工 sync」） |
+
+接线位置（**上游的 `init` 写错了地方**，别用它注册 MCP）：
+
+| 文件 | 内容 |
+|---|---|
+| `~/.claude.json` → `mcpServers.heimdall` | MCP 注册。**Claude Code 只认这份**；上游写的 `~/.claude/settings.json` 在本机不生效 |
+| `~/.claude/settings.json` → `hooks.PostToolUse` | Write/Edit 后发 hint |
+| `~/.claude/CLAUDE.md` | `<!-- heimdall:enforcement v1 -->` 规则块（中文改写版，保留上游标记以免 init 重复注入） |
+| `~/.claude/skills/heimdall-recall/` | 用法细节（可信度标记、搜不准怎么办、`--scope` 等），按需加载 |
+
+MCP 条目里必须带 `env: { HEIMDALL_BACKEND: "sqlite", GRAFT: "~/.local/bin/graft" }`，
+否则子进程读不到后端选择会回落到上游的 graft 路径。
+
+验证：`claude mcp list | grep heimdall` 应显示 `✔ Connected`。
 
 ---
 
@@ -312,6 +331,9 @@ git checkout develop && git merge sync/upstream-<sha> && git branch -d sync/upst
 | `scripts/sync-upstream.sh` | 跟进上游的只读检查 + 合并分支准备 |
 | `bin/kb-search.sh` → `run_sqlite()` | 注册成上游可插拔机制里的 `sqlite` 后端 |
 | `bin/kb-health.sh` → 后端分岔 | `backend=sqlite` 时跑本地检查，上游的每仓库图检查原样保留 |
+| `bin/lib/backend.mjs` | 后端解析的唯一出处（env > config > graft），JS 侧和两个 shell 脚本口径一致 |
+| `cli-main.mjs` → `runInsert` | sqlite 后端走真 insert。上游 0.6 改成只发一个 `<cwd>/<title>.fact.md` 的 hint，那个路径不存在，reconciler 见到就撤销 = 静默丢数据 |
+| `cli-main.mjs` → `runReconcile` | daemon 持锁时返回 0 并说明，不再报错。原来 exit 1 + 空 stdout 会让 MCP 的 `kb_sync` 一律 isError |
 
 ### 修复的上游 bug（都与后端无关，上游同样中招）
 
@@ -348,15 +370,9 @@ git checkout develop && git merge sync/upstream-<sha> && git branch -d sync/upst
    `vendor/graphify` 的 tree-sitter 语言表里没有这两个（有 python / js / ts /
    java / c / cpp / c# / kotlin / scala / php / ruby / lua / swift）。
 
-4. **上游的 MCP server 尚未接线。**
-   合并 0.6.1 后仓库里有 `bin/lib/mcp-server.mjs`（`kb_search` / `kb_insert` /
-   `kb_sync`，零依赖、纯壳本地 CLI，和后端无关）。接上之后 Claude Code 可以
-   把检索当原生工具调，不必经 skill 转一道 Bash。目前仍走
-   `~/.claude/skills/heimdall-recall/`。
-
-5. **上游测试 `EC-035` 偶发失败。**
+4. **上游测试 `EC-035` 偶发失败。**
    mtime 秒级精度的时序问题，原版跑 4 次红 2 次，与本地改动无关。
 
-6. **索引库无加密。**
+5. **索引库无加密。**
    `~/.graft/graft.db` 是明文全文。凭证文件已排除，但如果你的源码里硬编码了
    密钥，它照样会进索引。这是又一个别在代码里写密钥的理由。

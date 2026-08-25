@@ -55,6 +55,24 @@ async function runInsert(args) {
     console.error("usage: heimdall insert --title T --body B [--keywords k1,k2]");
     return 1;
   }
+  // sqlite 后端有真正的 insert，直接写进检索索引。知识条目不对应任何文件，
+  // 走不了「reconciler 从磁盘重读」那条路 —— 下面上游的 hint 分支会造一个
+  // 不存在的 <cwd>/<title>.fact.md，reconciler 见路径不存在就撤销，等于没写。
+  const { resolveBackend } = await import("./backend.mjs");
+  if (resolveBackend() === "sqlite") {
+    try {
+      const { SqliteSink } = await import("./sink.mjs");
+      const id = new SqliteSink().insert({
+        title, body, keywords: kws.length ? kws : ["heimdall", "fact"],
+      });
+      console.log(id);
+      return 0;
+    } catch (e) {
+      console.error(`ERROR: insert failed: ${e.message?.split("\n")[0] ?? e}`);
+      return 1;
+    }
+  }
+
   // @nanonets/graft has no `insert` — the journal is authoritative and the
   // per-repo graph is rebuilt by `graft build`. Record the intent in the
   // journal (hint queue) so the reconciler picks it up. (No graft binary
@@ -199,7 +217,22 @@ async function runReconcile(args) {
     }
   });
   if (code === null) {
-    console.error("another writer holds the reconciler lock (is the daemon running?)");
+    // 锁被常驻 daemon 持有 = 它正在持续收敛，这是正常状态不是故障。
+    // 报 exit 1 会让 MCP 的 kb_sync 一律返回 isError（stdout 空 + 非 0）。
+    // 只有在没有活着的 daemon 时才算真出错。
+    const alive = (() => {
+      try {
+        const pid = Number.parseInt(readFileSync(lockPath(), "utf8").trim(), 10);
+        if (!Number.isInteger(pid) || pid <= 0) return false;
+        process.kill(pid, 0);
+        return true;
+      } catch { return false; }
+    })();
+    if (alive) {
+      console.log("reconciler daemon 正在运行，索引由它持续收敛，无需手工 sync。");
+      return 0;
+    }
+    console.error("锁存在但没有活着的 daemon —— 残留锁，删掉后重试：rm ~/.heimdall/reconciler.lock");
     return 1;
   }
   return code;
