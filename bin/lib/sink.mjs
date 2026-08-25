@@ -5,9 +5,23 @@
 // graft daemon, and is what makes "backends are pluggable" true in practice
 // rather than as an aspiration.
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { openStore } from "./kb-store.mjs";
+
+const TEXT_CAP = 96 * 1024; // 单文件进索引的正文上限
+/** 文件节点的正文；非文件 / 二进制 / 超大一律空串。 */
+function fileText(path) {
+  try {
+    if (!path?.startsWith("/") || statSync(path).size > TEXT_CAP) return "";
+    const raw = readFileSync(path);
+    if (raw.subarray(0, 1024).includes(0)) return ""; // 二进制
+    return raw.toString("utf8");
+  } catch {
+    return ""; // 不存在、无权限、是目录 —— 都当没有正文
+  }
+}
 
 /** In-memory sink. Used by tests and by `--dry-run`. */
 export class MemorySink {
@@ -27,6 +41,24 @@ export class MemorySink {
     this.nodes.delete(id);
     this.ops.push(["delete", id]);
   }
+}
+
+/**
+ * 进程内 sqlite sink（默认）。GraftSink 每插一个节点 fork 一次 graft 进程，
+ * 约 70ms 启动开销 —— 全量索引时这就是唯一的瓶颈（~14 节点/秒）。两边都是
+ * Node，直接共用存储层即可，快 2 个数量级。
+ */
+export class SqliteSink {
+  constructor(file) {
+    this.store = openStore(file);
+  }
+  get available() { return true; }
+  insert(node) {
+    // file 节点的 body 只有路径，正文不进索引则词法检索形同虚设（原版靠
+    // embedding 硬扛，词法后端必须补这一刀）。只喂给 FTS，展示仍用短 body。
+    return this.store.insert({ ...node, text: fileText(node.title) });
+  }
+  delete(id) { if (id) this.store.remove(id); }
 }
 
 /** Graft-backed sink. */

@@ -14,7 +14,7 @@ import { Journal } from "./lib/journal.mjs";
 import { Lock } from "./lib/lock.mjs";
 import { ingestHints } from "./lib/hints.mjs";
 import { drain, audit, skipPath } from "./lib/reconcile.mjs";
-import { GraftSink, MemorySink } from "./lib/sink.mjs";
+import { SqliteSink, MemorySink } from "./lib/sink.mjs";
 import {
   capability, journalPath, loadConfig, lockPath, queueHintPath, watchRoots,
 } from "./lib/depth.mjs";
@@ -63,7 +63,7 @@ export async function runDaemon(argv = [], { log = console.error } = {}) {
   }
 
   const journal = new Journal(journalPath());
-  const sink = opts.dryRun ? new MemorySink() : new GraftSink();
+  const sink = opts.dryRun ? new MemorySink() : new SqliteSink();
   const ctx = { journal, sink, config: cfg, cap };
 
   if (!sink.available) {

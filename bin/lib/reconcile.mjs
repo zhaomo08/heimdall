@@ -9,18 +9,32 @@
 // what makes concurrent edits harmless.
 import { existsSync, statSync } from "node:fs";
 import { desiredState, runBridge } from "./extract.mjs";
-import { depthFor, rank } from "./depth.mjs";
+import { depthFor, loadConfig, rank } from "./depth.mjs";
 import { renderNode } from "./sink.mjs";
 
-/** Paths we never index. Mirrors the old autosync skip(), kept as the one place. */
-export function skipPath(path, home) {
+const DIR_DENY = /\/(node_modules|\.git|__pycache__|\.venv|venv|dist|build|out|target|coverage|DerivedData|Pods|\.build|\.next|\.nuxt|\.turbo|\.gradle|\.idea|\.vscode|site-packages|vendor|third_party|migrations)\//;
+// 索引噪音不是"少几条结果"，是排名被稀释到工具没法用。锁文件、IDE 配置、
+// 构建产物没有"我以前解决过吗"的价值。
+const FILE_DENY = /\/(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Cargo\.lock|go\.sum|composer\.lock|\.DS_Store)$/;
+// 凭证文件绝不入索引。索引库存的是明文全文，一旦收进来，任何一次 kb_search
+// 都可能把 API key 直接打到 agent 的上下文里。
+const SECRET_DENY = /\/(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|\.htpasswd|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.*\.(pem|key|p12|pfx|jks|keystore|ppk)|.*(secret|credential)s?\.(json|ya?ml|toml|txt)|service-account.*\.json)$/i;
+// 三方 clone（教程/示例仓库）会用几十种语言的 README 淹没结果。
+// ponytail: 用 config.exclude 前缀列表手工排除。真要自动化就读 .gitignore，
+//   但那要处理嵌套和否定规则，先看这个够不够。
+let _skipCfg;
+export function skipPath(path, home, cfg = (_skipCfg ??= loadConfig())) {
   if (!path.startsWith("/")) return true;
   if (path.startsWith("/tmp/") || path.startsWith("/private/tmp/")) return true;
   if (home) {
     if (path.startsWith(`${home}/.`)) return true;
     if (path.startsWith(`${home}/Library/`)) return true;
   }
-  return /\/(node_modules|\.git|__pycache__|\.venv|venv|dist|build|DerivedData|Pods|\.build)\//.test(path);
+  for (const ex of cfg.exclude ?? []) {
+    const e = (ex.startsWith("~/") && home ? home + ex.slice(1) : ex).replace(/\/+$/, "");
+    if (path === e || path.startsWith(e + "/")) return true;
+  }
+  return DIR_DENY.test(path) || FILE_DENY.test(path) || SECRET_DENY.test(path);
 }
 
 /**

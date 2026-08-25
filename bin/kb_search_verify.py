@@ -14,9 +14,22 @@ STOP = {
 }
 
 
+# 上游的分词只认 ASCII：中文查询提取出空集合 → cov 恒为 0、content_score 直接
+# 返回 None → 一律判 WEAK，STRONG/WEAK 这个核心信号对中文彻底失效。
+# 和索引侧一样切 CJK bigram（"玄鸟熔断" → 玄鸟 鸟熔 熔断），两侧口径才一致。
+CJK = r"[\u3040-\u30ff\u4e00-\u9fff\uf900-\ufaff]"
+_CJK_RUN = re.compile(CJK + "{2,}")
+
+
+def _bigrams(m):
+    w = m.group(0)
+    return " " + " ".join(w[i:i + 2] for i in range(len(w) - 1)) + " "
+
+
 def toks(s):
+    text = _CJK_RUN.sub(_bigrams, (s or "").lower())
     return set(
-        t for t in re.findall(r"[a-zA-Z0-9_\-\./]{3,}", (s or "").lower())
+        t for t in re.findall(r"[a-zA-Z0-9_\-\./]{3,}|" + CJK + "{2}", text)
         if t not in STOP
     )
 
@@ -62,6 +75,13 @@ def extract_paths(text):
     paths = []
     for m in HOME_RE.finditer(text):
         tok = os.path.expanduser(m.group(0)).rstrip(".,;:\"").rstrip("'")
+        # symbol 节点的锚点是 "file.py:31"（renderNode 写的 path:line）。行号不是
+        # 路径的一部分：不剥掉 exists() 永远 False → 误判 STALE → handle_stale 把
+        # 正确的节点删了。只在剥掉后确实存在时才剥，文件名里真带 ":12" 的不受影响。
+        if not os.path.exists(tok):
+            stripped = re.sub(r":\d+(:\d+)?$", "", tok)
+            if stripped != tok and os.path.exists(stripped):
+                tok = stripped
         # brace groups: ~/x.{md,yaml} -> each alternative tried separately
         cands = [tok]
         if "{" in tok:

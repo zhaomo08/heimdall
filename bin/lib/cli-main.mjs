@@ -127,7 +127,7 @@ async function runReconcile(args) {
   // full deep audit + repair.
   const bad = checkFlags("reconcile", args, ["--all", "--dry-run"]);
   if (bad) return bad;
-  const [{ Journal }, { Lock }, { drain, audit, skipPath }, { GraftSink, MemorySink },
+  const [{ Journal }, { Lock }, { drain, audit, skipPath }, { SqliteSink, MemorySink },
     { capability, journalPath, loadConfig, lockPath, queueHintPath }, { ingestHints }] =
     await Promise.all([
       import("./journal.mjs"), import("./lock.mjs"), import("./reconcile.mjs"),
@@ -141,7 +141,7 @@ async function runReconcile(args) {
     const journal = new Journal(journalPath());
     const ctx = {
       journal, config: loadConfig(), cap: capability(),
-      sink: dry ? new MemorySink() : new GraftSink(),
+      sink: dry ? new MemorySink() : new SqliteSink(),
     };
     try {
       // Drain whatever hooks and scripts have hinted since the last pass. A

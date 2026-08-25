@@ -8,6 +8,19 @@ KB="$HOME/knowledge-base"
 GRAFT="${GRAFT:-$HOME/.local/bin/graft}"
 VERBOSE=0; [ "${1:-}" = "-v" ] && VERBOSE=1
 
+# macOS 不带 GNU coreutils：没有 timeout 也没有 gtimeout。缺了它下面每个
+# `timeout N ...` 都直接 command-not-found 返回非 0，脚本会误判 daemon 挂了
+# 然后进 10 分钟 warmup 空转。perl 是 macOS 自带的，拿它兜底。
+if ! command -v timeout >/dev/null 2>&1; then
+	if command -v gtimeout >/dev/null 2>&1; then
+		timeout() { gtimeout "$@"; }
+	else
+		# exec 失败时 perl 不会自己退出非 0（会继续跑到脚本末尾 exit 0），
+		# 那会把"后端根本不存在"伪装成健康。必须显式 exit 127。
+		timeout() { local t="$1"; shift; perl -e 'alarm shift; exec @ARGV; exit 127' "$t" "$@"; }
+	fi
+fi
+
 fail() { echo "FAIL: $1"; exit 1; }
 ok() { [ "$VERBOSE" = 1 ] && echo "ok: $1"; }
 
@@ -38,10 +51,17 @@ fi
 timeout 10 "$GRAFT" stats >/dev/null 2>&1 || fail "graft stats (daemon unreachable)"
 ok "graft stats responsive"
 
-# 3. search smoke (query path, not just stats)
-HIT=$(timeout 15 "$GRAFT" query "personal website deploy" 2>/dev/null | grep -c '"hit"')
-[ "${HIT:-0}" -gt 0 ] 2>/dev/null || fail "search smoke (graft query)"
-ok "search smoke hit"
+# 3. search smoke (query path, not just stats) — 查询词从索引里现取，
+#    不硬编码某个人库里的短语，否则换台机器必然假红。
+PROBE=$(timeout 15 "$GRAFT" retrieve "readme config src main index" --top-k 1 2>/dev/null \
+	| python3 -c "import json,sys,re;r=(json.load(sys.stdin).get('result') or {}).get('results') or [];print(re.findall(r'[A-Za-z]{4,}',r[0]['title'])[-1] if r else '')" 2>/dev/null)
+if [ -z "$PROBE" ]; then
+	echo "WARN: 索引为空或无可用探针词 — 先跑 heimdall daemon --once --scan"
+else
+	HIT=$(timeout 15 "$GRAFT" query "$PROBE" 2>/dev/null | grep -c '"hit"')
+	[ "${HIT:-0}" -gt 0 ] 2>/dev/null || fail "search smoke (graft query \"$PROBE\")"
+	ok "search smoke hit ($PROBE)"
+fi
 
 # 4. inventory freshness (tsv rows)
 if [ -f "$KB/.inventory.tsv" ]; then
@@ -49,7 +69,7 @@ if [ -f "$KB/.inventory.tsv" ]; then
   [ "${R:-0}" -gt 50 ] || echo "WARN: inventory thin ($R rows) — run seed-graft.sh"
   ok "inventory $R rows"
 else
-  echo "WARN: .inventory.tsv missing — run seed-graft.sh"
+  [ "$VERBOSE" = 1 ] && echo "note: .inventory.tsv 未使用（seed-graft.sh 的遗留物，reconciler 已取代）"
 fi
 
 echo "HEALTHY"
