@@ -11,18 +11,38 @@
 
 | | |
 |---|---|
-| 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT） |
-| 上游后端 | <https://github.com/NanoNets/Graft>（**本部署未使用**） |
+| 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT，当前 0.6.1） |
+| 上游后端 | `@nanonets/graft`（npm，每仓库一张图）+ bge-m3 语义层（**本部署未使用**） |
 | 本地路径 | `/Users/mesay/AI/heimdall` |
-| 本地分支 | `local-sqlite-backend`（基于上游 `fcbb377`） |
-| 二开提交 | `d1452df` |
+| remote | `upstream` → ArihantDeva/heimdall（**没有 origin**，本地未推远端） |
 
-上游要跑起 `search` / `doctor`，需要从源码编译 Graft（C++）、下载 bge-m3 gguf
-嵌入模型、再配一个 launchd daemon。本部署把后端换成了 `node:sqlite` + FTS5，
-**免编译、免模型、免额外 daemon**，上游的 reconciler、journal、信任判定层、
-harness 接线全部原样复用。
+### 分支约定
 
-代价是**只有词法检索（BM25 + IDF），没有向量语义**。见第 8 节。
+| 分支 | 用途 |
+|---|---|
+| `main` | 纯镜像 `upstream/main`，**只快进**，不放任何本地提交 |
+| `develop` | 本地二开，唯一的开发分支 |
+| `sync/upstream-<sha>` | 临时合并分支，冲突在这里解决，验过了再并回 `develop` |
+
+### 和上游的关系
+
+本部署把检索后端换成了 `node:sqlite` + FTS5，**免编译、免模型、免额外 daemon**，
+上游的 reconciler、journal、信任判定层、harness 接线全部原样复用。
+
+上游 0.6.x 引入了 `HEIMDALL_BACKEND` / `config.json` 的 `backend` 键做后端分派，
+本地实现**注册成第三个后端 `sqlite`**（另两个是 `graft`、`mnemosyne`）。
+这样上游的代码路径原样保留、后续合并冲突面很小。
+
+两边的模型是互斥的，别混用：
+
+| | 上游 `graft` | 本地 `sqlite` |
+|---|---|---|
+| 索引粒度 | 每个仓库一张图（`~/Repos/*/graft`） | 跨所有仓库单一索引 |
+| 检索 | `graft ask` 逐仓库 + bge-m3 全局语义层 | FTS5 BM25 + IDF 加权 |
+| 写入 | `graft build` 重建，无 `insert` | 进程内增量 `insert` |
+| 安装成本 | npm 装 graft + 建 venv 跑 embed-index | 零 |
+
+代价是**只有词法检索，没有向量语义**。见第 8 节。
 
 ---
 
@@ -111,6 +131,7 @@ heimdall doctor                   # 应输出 HEALTHY
 {
   "version": 1,
   "harness": "claude-code",
+  "backend": "sqlite",
   "roots": { "~/AI": "max", "~/Code": "max" },
   "exclude": [
     "~/AI/Code/generative-ai-for-beginners",
@@ -124,6 +145,8 @@ heimdall doctor                   # 应输出 HEALTHY
 }
 ```
 
+- **`backend`** — 必须是 `sqlite`，否则 `search` / `doctor` 会走上游的每仓库
+  graft 图路径，本地索引直接失效。也可以用 `HEIMDALL_BACKEND=sqlite` 临时覆盖。
 - **`roots`** — 索引范围 + 深度。`max` 表示这台机器能做到的最深级别。
   深度阶梯：`path`（存在）→ `file`（+ 语言、描述）→ `symbol`（+ 每个顶层定义，
   带 `file:line`）→ `graph`（+ import / call / inherits 边）。
@@ -251,15 +274,25 @@ launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
 ### 跟上游同步
 
 ```bash
-git fetch origin main
-git rebase origin/main            # 冲突集中在下表这几个文件
-npm test                          # 214 个测试必须全绿
-heimdall daemon --once --scan     # 契约有变则重建
+./scripts/sync-upstream.sh            # 只读：落后多少、哪些本地补丁会被波及
+./scripts/sync-upstream.sh --prepare  # 快进 main，拉 sync/ 分支并合入
 ```
 
-上游若把后端换成 daemon 协议（Roadmap 里有 `MCP server mode` 和
-`heimdall init --backend`），`bin/graft-lite.mjs` 的 CLI 契约可能要跟着改。
-契约测试在 `tests/graft-lite.test.mjs`，先跑它就知道断在哪。
+`--prepare` 之后按脚本末尾打印的清单逐条验证，全过了再并回 `develop`：
+
+```bash
+node --test "tests/**/*.test.mjs"          # 必须全绿
+heimdall doctor                            # HEALTHY
+heimdall search "语音转写 生成字幕" -n 3   # 有 STRONG 结果
+git checkout develop && git merge sync/upstream-<sha> && git branch -d sync/upstream-<sha>
+```
+
+**注意：无冲突 ≠ 安全。** 0.6.1 那次合并里 `bin/kb-search.sh` 是干净自动合并的，
+但内容被整体重写成"遍历 `~/Repos` 逐仓库 `graft ask`"，会直接废掉本地检索。
+所以验证清单里的**实测检索**这一条不能省——测试全绿也可能搜不出东西。
+
+脚本的补丁清单是从 git 现算的（`git diff --name-only $(merge-base) develop`），
+加了新补丁自动进报告，不需要手工维护列表。
 
 ---
 
@@ -276,6 +309,9 @@ heimdall daemon --once --scan     # 契约有变则重建
 | `bin/lib/sink.mjs` → `SqliteSink` | 进程内写入。上游每插一个节点 fork 一次 graft 进程（约 70ms），6449 个文件因此要约 40 分钟；改为进程内后 **47 秒** |
 | `tests/graft-lite.test.mjs` | graft 协议契约测试（8 例） |
 | `tests/local-patches.test.mjs` | 下述修复的回归测试（6 例） |
+| `scripts/sync-upstream.sh` | 跟进上游的只读检查 + 合并分支准备 |
+| `bin/kb-search.sh` → `run_sqlite()` | 注册成上游可插拔机制里的 `sqlite` 后端 |
+| `bin/kb-health.sh` → 后端分岔 | `backend=sqlite` 时跑本地检查，上游的每仓库图检查原样保留 |
 
 ### 修复的上游 bug（都与后端无关，上游同样中招）
 
@@ -312,9 +348,15 @@ heimdall daemon --once --scan     # 契约有变则重建
    `vendor/graphify` 的 tree-sitter 语言表里没有这两个（有 python / js / ts /
    java / c / cpp / c# / kotlin / scala / php / ruby / lua / swift）。
 
-4. **上游测试 `EC-035` 偶发失败。**
+4. **上游的 MCP server 尚未接线。**
+   合并 0.6.1 后仓库里有 `bin/lib/mcp-server.mjs`（`kb_search` / `kb_insert` /
+   `kb_sync`，零依赖、纯壳本地 CLI，和后端无关）。接上之后 Claude Code 可以
+   把检索当原生工具调，不必经 skill 转一道 Bash。目前仍走
+   `~/.claude/skills/heimdall-recall/`。
+
+5. **上游测试 `EC-035` 偶发失败。**
    mtime 秒级精度的时序问题，原版跑 4 次红 2 次，与本地改动无关。
 
-5. **索引库无加密。**
+6. **索引库无加密。**
    `~/.graft/graft.db` 是明文全文。凭证文件已排除，但如果你的源码里硬编码了
    密钥，它照样会进索引。这是又一个别在代码里写密钥的理由。
