@@ -219,7 +219,38 @@ heimdall insert --title "标题" --body "结论正文" --keywords k1,k2
 MCP 条目里必须带 `env: { HEIMDALL_BACKEND: "sqlite", GRAFT: "~/.local/bin/graft" }`，
 否则子进程读不到后端选择会回落到上游的 graft 路径。
 
-验证：`claude mcp list | grep heimdall` 应显示 `✔ Connected`。
+#### 验证接线
+
+`claude mcp list | grep heimdall` 只说明进程能起来、协议能握手，**不说明工具真能被调到**
+（当前会话的工具集在启动时就固定了，改完配置在本会话里看不到）。要真验证得起一个新进程：
+
+```bash
+# 秒表兜底：macOS 没有 GNU timeout
+tr() { perl -e 'alarm shift; exec @ARGV; exit 127' "$@"; }
+
+# A 指定工具名，验证能调到
+tr 240 claude -p "用 mcp__heimdall__kb_search 搜索「语音转写 生成字幕」，limit 2。回答工具全名和首条路径。" \
+  --allowed-tools "mcp__heimdall__kb_search" --output-format json \
+  | python3 -c "import json,sys;d=json.load(sys.stdin);print(d['result']);print('拒绝:',d['permission_denials'],'出错:',d['is_error'])"
+
+# B 写入 + 回读闭环
+tr 240 claude -p "把「<某条结论>」记进跨仓库记忆，然后立刻检索确认能读回来。" \
+  --allowed-tools "mcp__heimdall__kb_insert mcp__heimdall__kb_search" --output-format json
+
+# C 最关键：Bash/Grep 和 kb_search 都放开，看它自己选哪个
+tr 300 claude -p "我之前有没有写过<某个东西>？在哪个项目里？说明你是怎么找到的。" \
+  --allowed-tools "mcp__heimdall__kb_search Bash Grep Glob Read" --output-format json
+```
+
+判定标准：`is_error: false`、`permission_denials: []`，**且 C 里它主动选了
+`kb_search` 而不是 grep**——C 才是验 CLAUDE.md 规则有没有真生效的那一条，
+A 和 B 只验管道通不通。
+
+> 成本：每次 headless 跑都要重建 prompt cache，三条约 $0.6。别拿它当例行检查，
+> 只在改过 MCP 接线或 CLAUDE.md 规则后跑一次。
+
+2026-08-25 实测：A/B/C 全过，C 里新会话主动用了 `kb_search`，拿到 4 条 STRONG
+后直接采信、没有再 grep 一遍。
 
 ---
 
@@ -302,13 +333,22 @@ launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
 ```bash
 node --test "tests/**/*.test.mjs"          # 必须全绿
 heimdall doctor                            # HEALTHY
-heimdall search "语音转写 生成字幕" -n 3   # 有 STRONG 结果
+heimdall search "语音转写 生成字幕" -n 3   # 读：有 STRONG 结果
+heimdall insert --title t --body b && heimdall search "b" -n 1   # 写：必须能读回来
 git checkout develop && git merge sync/upstream-<sha> && git branch -d sync/upstream-<sha>
 ```
 
-**注意：无冲突 ≠ 安全。** 0.6.1 那次合并里 `bin/kb-search.sh` 是干净自动合并的，
-但内容被整体重写成"遍历 `~/Repos` 逐仓库 `graft ask`"，会直接废掉本地检索。
-所以验证清单里的**实测检索**这一条不能省——测试全绿也可能搜不出东西。
+**注意：无冲突 ≠ 安全，测试全绿也 ≠ 安全。** 0.6.1 那次合并踩到两个坑，都不报冲突、
+测试也全绿：
+
+1. `bin/kb-search.sh` 干净自动合并，但内容被整体重写成"遍历 `~/Repos` 逐仓库
+   `graft ask`"，直接废掉本地检索。→ 所以要**实测检索**。
+2. `runInsert` 被改成往 hint 队列丢一个 `<cwd>/<title>.fact.md` 的假路径
+   （上游的 graft 没有 `insert`）。路径不存在，reconciler 见到就撤销，
+   **静默丢数据**，而且返回 exit 0。→ 所以要**实测写入后能不能读回来**。
+
+上游换的是模型不是实现细节，凡是本地和上游语义分岔的地方，都要按行为验证，
+不能只看能不能 build、测试红不红。
 
 脚本的补丁清单是从 git 现算的（`git diff --name-only $(merge-base) develop`），
 加了新补丁自动进报告，不需要手工维护列表。
