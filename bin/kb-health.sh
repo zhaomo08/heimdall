@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# kb-health.sh — knowledge-base / Graft health check.
-# Verifies: daemon up (exactly one), CLI responsive, index populated, inventory fresh.
-# Exit 0 = healthy. Prints a compact report; -v for detail.
-# Usage: bash ~/knowledge-base/kb-health.sh [-v]
+# kb-health.sh — Heimdall / @nanonets/graft health check.
+# Verifies: graft CLI present, per-repo graphs built, search smoke passes.
+# Exit 0 = healthy.
 set -u
-KB="$HOME/knowledge-base"
-GRAFT="${GRAFT:-$HOME/.local/bin/graft}"
+GRAFT="${GRAFT:-$(command -v graft 2>/dev/null || echo "$HOME/.local/bin/graft")}"
 VERBOSE=0; [ "${1:-}" = "-v" ] && VERBOSE=1
 
+
 # macOS 不带 GNU coreutils：没有 timeout 也没有 gtimeout。缺了它下面每个
-# `timeout N ...` 都直接 command-not-found 返回非 0，脚本会误判 daemon 挂了
-# 然后进 10 分钟 warmup 空转。perl 是 macOS 自带的，拿它兜底。
+# `timeout N ...` 都直接 command-not-found 返回非 0，会把好端端的后端误判成挂了。
 if ! command -v timeout >/dev/null 2>&1; then
 	if command -v gtimeout >/dev/null 2>&1; then
 		timeout() { gtimeout "$@"; }
@@ -21,55 +19,68 @@ if ! command -v timeout >/dev/null 2>&1; then
 	fi
 fi
 
+# 本地部署跑 sqlite 后端（bin/graft-lite.mjs，跨仓库单一索引），不是上游的
+# 每仓库一张 graft 图。两条路的健康标准完全不同，在这里分岔。
+BACKEND="${HEIMDALL_BACKEND:-}"
+if [ -z "$BACKEND" ] && [ -f "$HOME/.heimdall/config.json" ]; then
+	BACKEND=$(python3 -c 'import json,os;
+try: print(json.load(open(os.path.expanduser("~/.heimdall/config.json"))).get("backend","graft"))
+except Exception: print("graft")' 2>/dev/null || echo graft)
+fi
+BACKEND="${BACKEND:-graft}"
+
 fail() { echo "FAIL: $1"; exit 1; }
 ok() { [ "$VERBOSE" = 1 ] && echo "ok: $1"; }
 
-# 1. daemon healthy = stats responds. Socket-holder count is NOT the signal:
-#    the embedding worker legitimately inherits the listening fd via fork
-#    (shows as an extra "holder"). The storm symptom is always a hung CLI.
-if timeout 10 "$GRAFT" stats >/dev/null 2>&1; then
-  ok "graft stats responsive"
-elif [ ! -x "$GRAFT" ]; then
+if [ "$BACKEND" = "sqlite" ]; then
+	[ -x "$GRAFT" ] || { echo "SETUP NEEDED: $GRAFT 不存在（应软链到 bin/graft-lite.mjs）"; exit 1; }
+	timeout 10 "$GRAFT" stats >/dev/null 2>&1 || fail "graft-lite stats 无响应"
+	ok "graft-lite 就绪 ($GRAFT)"
+	# 冒烟查询的词从索引里现取，不硬编码某个人库里的短语，否则换台机器必然假红。
+	PROBE=$(timeout 15 "$GRAFT" retrieve "readme config src main index" --top-k 1 2>/dev/null \
+		| python3 -c "import json,sys,re;r=(json.load(sys.stdin).get('result') or {}).get('results') or [];print(re.findall(r'[A-Za-z]{4,}',r[0]['title'])[-1] if r else '')" 2>/dev/null)
+	if [ -z "$PROBE" ]; then
+		echo "WARN: 索引为空 — 先跑 heimdall daemon --once --scan"
+	else
+		HIT=$(timeout 15 "$GRAFT" query "$PROBE" 2>/dev/null | grep -c '"hit"')
+		[ "${HIT:-0}" -gt 0 ] 2>/dev/null || fail "冒烟查询失败 (\"$PROBE\")"
+		ok "冒烟查询命中 ($PROBE)"
+	fi
+	echo "HEALTHY"
+	exit 0
+fi
+
+
+# 1. graft CLI present
+if [ ! -x "$GRAFT" ]; then
   echo "SETUP NEEDED: graft binary not found at $GRAFT."
-  echo "  Install: see https://github.com/NanoNets/Graft (or set GRAFT=/path/to/graft)."
+  echo "  Install: npm i -g @nanonets/graft"
   echo "  Then re-run: heimdall init"
   exit 1
-else
-  # NEVER kill the daemon here: launchd owns its lifecycle, and Metal
-  # first-compile warmup legitimately takes minutes (2026-08-23 storm lesson —
-  # pkill-on-timeout racing KeepAlive respawn caused the dual-daemon socket fight).
-  echo "WARN: graft stats unresponsive — waiting up to 10min for daemon warmup"
-  WARMED=0
-  for i in $(seq 1 60); do
-    sleep 10
-    if timeout 10 "$GRAFT" stats >/dev/null 2>&1; then WARMED=1; break; fi
-  done
-  [ "$WARMED" = 1 ] || { echo "FAIL: graft daemon unreachable after warmup window. Log: $HOME/.graft/graftd.log"; exit 1; }
 fi
+ok "graft CLI present ($GRAFT)"
 
-# 2. CLI responsive (daemon reachable)
-timeout 10 "$GRAFT" stats >/dev/null 2>&1 || fail "graft stats (daemon unreachable)"
-ok "graft stats responsive"
+# 2. version
+V="$("$GRAFT" version 2>/dev/null | head -1)"
+ok "graft $V"
 
-# 3. search smoke (query path, not just stats) — 查询词从索引里现取，
-#    不硬编码某个人库里的短语，否则换台机器必然假红。
-PROBE=$(timeout 15 "$GRAFT" retrieve "readme config src main index" --top-k 1 2>/dev/null \
-	| python3 -c "import json,sys,re;r=(json.load(sys.stdin).get('result') or {}).get('results') or [];print(re.findall(r'[A-Za-z]{4,}',r[0]['title'])[-1] if r else '')" 2>/dev/null)
-if [ -z "$PROBE" ]; then
-	echo "WARN: 索引为空或无可用探针词 — 先跑 heimdall daemon --once --scan"
-else
-	HIT=$(timeout 15 "$GRAFT" query "$PROBE" 2>/dev/null | grep -c '"hit"')
-	[ "${HIT:-0}" -gt 0 ] 2>/dev/null || fail "search smoke (graft query \"$PROBE\")"
-	ok "search smoke hit ($PROBE)"
+# 3. at least one repo graph exists under ~/Repos
+COUNT=0
+for d in "$HOME"/Repos/*/; do
+  [ -d "${d%/}/graft" ] && COUNT=$((COUNT+1))
+done
+if [ "$COUNT" -eq 0 ]; then
+  echo "SETUP NEEDED: no repo graphs found under ~/Repos. For each repo: cd <repo> && graft build"
+  exit 1
 fi
+ok "$COUNT repo graph(s) under ~/Repos"
 
-# 4. inventory freshness (tsv rows)
-if [ -f "$KB/.inventory.tsv" ]; then
-  R=$(wc -l < "$KB/.inventory.tsv" | tr -d ' ')
-  [ "${R:-0}" -gt 50 ] || echo "WARN: inventory thin ($R rows) — run seed-graft.sh"
-  ok "inventory $R rows"
+# 4. search smoke: ask the first repo graph
+FIRST="$(for d in "$HOME"/Repos/*/; do [ -d "${d%/}/graft" ] && echo "${d%/}" && break; done)"
+if timeout 15 "$GRAFT" ask "function" "$FIRST" --json >/dev/null 2>&1; then
+  ok "search smoke (graft ask)"
 else
-  [ "$VERBOSE" = 1 ] && echo "note: .inventory.tsv 未使用（seed-graft.sh 的遗留物，reconciler 已取代）"
+  fail "search smoke (graft ask) on $FIRST"
 fi
 
 echo "HEALTHY"

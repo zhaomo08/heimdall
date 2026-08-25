@@ -43,7 +43,7 @@ function checkFlags(cmd, args, allowed) {
 function runSearch(args) {
   return sh(BIN("kb-search.sh"), args);
 }
-function runInsert(args) {
+async function runInsert(args) {
   const get = (f) => {
     const i = args.indexOf(f);
     return i >= 0 ? args[i + 1] : "";
@@ -55,19 +55,38 @@ function runInsert(args) {
     console.error("usage: heimdall insert --title T --body B [--keywords k1,k2]");
     return 1;
   }
-  const graft = process.env.GRAFT || join(os.homedir(), ".local", "bin", "graft");
-  if (!existsSync(graft)) {
-    console.error(`ERROR: graft binary not found at ${graft} (set GRAFT=/path/to/graft). Install: see README.`);
-    return 1;
-  }
-  const kwArgs = kws.flatMap((k) => ["--keyword", k]);
+  // @nanonets/graft has no `insert` — the journal is authoritative and the
+  // per-repo graph is rebuilt by `graft build`. Record the intent in the
+  // journal (hint queue) so the reconciler picks it up. (No graft binary
+  // required for insert — journal-only.)
   try {
-    execFileSync(graft, ["insert", "--title", title, "--body", body, ...kwArgs], { stdio: "inherit" });
+    const { emitHint } = await import("./hints.mjs");
+    const { queueHintPath } = await import("./depth.mjs");
+    const hintFile = queueHintPath();
+    const target = join(process.cwd(), title.replace(/[^a-zA-Z0-9_.-]/g, "_") + ".fact.md");
+    emitHint(hintFile, target, "insert:" + title);
   } catch (e) {
-    console.error(`ERROR: graft insert failed: ${e.message?.split("\n")[0] ?? e}`);
+    console.error(`ERROR: hint failed: ${e.message?.split("\n")[0] ?? e}`);
     return 1;
   }
   return 0;
+}
+
+function runIndexCmd(args) {
+  const json = args.includes("--json");
+  const rootIdx = args.indexOf("--root");
+  const root = rootIdx >= 0 ? args[rootIdx + 1] : undefined;
+  return import("./index-bootstrap.mjs").then(({ runIndex }) => {
+    const { repos, embed } = runIndex({ root });
+    if (json) {
+      console.log(JSON.stringify({ repos, embed }, null, 2));
+      return 0;
+    }
+    for (const r of repos) console.log(`  ${r.status.padEnd(7)} ${r.repo}${r.detail ? ` — ${r.detail}` : ""}`);
+    console.log(embed);
+    if (!repos.length) console.log("(no git repos found)");
+    return 0;
+  });
 }
 
 function runDoctor() {
@@ -87,19 +106,33 @@ function writeConfig(harness) {
   writeFileSync(configPath(), JSON.stringify(cfg, null, 2) + "\n");
 }
 
-import { installAdapter } from "./adapters.mjs";
+import { installAdapter, detectHarnesses, KNOWN_HARNESSES } from "./adapters.mjs";
+const adaptersModule = () => ({ installAdapter, detectHarnesses, KNOWN_HARNESSES });
 
 function runInit(args) {
+  if (args.includes("--detect")) {
+    const { detectHarnesses } = adaptersModule();
+    const found = detectHarnesses();
+    console.log(found.length ? found.join("\n") : "(no harness configs found)");
+    return 0;
+  }
   const i = args.indexOf("--harness");
   const harness = i >= 0 ? args[i + 1] : "pi";
-  const valid = ["pi", "claude-code", "codex", "cursor", "windsurf", "all"];
+  const valid = [...adaptersModule().KNOWN_HARNESSES, "all"];
   if (!valid.includes(harness)) {
     console.error(`invalid --harness ${harness} (choose: ${valid.join("|")})`);
     return 1;
   }
+  const quiet = args.includes("--quiet");
   const existed = existsSync(configPath());
   writeConfig(harness);
   const installed = installAdapter(harness);
+  if (quiet) {
+    // one name per line, machine-readable for postinstall
+    const names = Array.isArray(installed) ? installed : [installed];
+    console.log(names.map((r) => String(r).split(" ")[0]).join("\n"));
+    return 0;
+  }
   console.log(
     existed
       ? `ok: config already present, harness set to ${harness}`
@@ -107,7 +140,7 @@ function runInit(args) {
   );
   console.log(`adapter: ${JSON.stringify(installed)}`);
   console.log(
-    "backend: graft — binary NOT auto-installed. See https://github.com/NanoNets/Graft, then: heimdall doctor",
+    "backend: @nanonets/graft (npm) — install with: npm i -g @nanonets/graft, then: heimdall doctor",
   );
   return 0;
 }
@@ -265,8 +298,10 @@ export async function main(argv) {
     case "depth": return runDepth(rest);
     case "hint": return runHint(rest);
     case "search": return runSearch(rest);
-    case "insert": return runInsert(rest);
+    case "insert": return await runInsert(rest);
     case "doctor": return runDoctor();
+    case "index": return runIndexCmd(rest);
+    case "mcp": return (await import("./mcp-server.mjs")).serveMcp().then(() => 0);
     case undefined:
     case "--help":
     case "-h":

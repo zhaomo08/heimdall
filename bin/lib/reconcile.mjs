@@ -27,6 +27,11 @@ export function skipPath(path, home, cfg = (_skipCfg ??= loadConfig())) {
   if (!path.startsWith("/")) return true;
   if (path.startsWith("/tmp/") || path.startsWith("/private/tmp/")) return true;
   if (home) {
+    // fact-layer carve-out (spec D1, 2026-08-23): prompt logs under
+    // ~/.heimdall/prompts/ are the canonical memory write path and must
+    // reconcile despite living in a dotdir.
+    const promptsPrefix = `${home}/.heimdall/prompts/`;
+    if (path.startsWith(promptsPrefix)) return false;
     if (path.startsWith(`${home}/.`)) return true;
     if (path.startsWith(`${home}/Library/`)) return true;
   }

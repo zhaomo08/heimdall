@@ -34,24 +34,23 @@ Without Heimdall:
 
 ```
 $ grep -r "portfolio optimization" .            # wrong repo, 40s
-$ find ~/Repos -name "*.py" | xargs grep -l jam_opt   # 2 min
-$ ls ~/Desktop/... ; cat notes.md ; ...         # 15 commands later
+$ find ~/work -name "*.py" | xargs grep -l optimizer   # 2 min
+$ ls ~/work/... ; cat notes.md ; ...         # 15 commands later
 ```
 
 With Heimdall:
 
 ```
 $ kb_search "portfolio optimization jam optimizer"
-   1. [STRONG] poker jam_opt optimizer — ~/Repos/poker-bot/tools — heads-up jam/fold EV optimizer
-   2. [STRONG] TypeE excel build — ~/Desktop/Shepherd Ventures/MVO2 — 276-session tracking table
+   1. [STRONG] portfolio optimizer — ~/work/quant-bot/src — EV-optimizer entry point
+   2. [STRONG] excel report builder — ~/work/reports/excel — 276-session tracking table
 ```
 
 One call. Verified paths. Straight to work.
 
 ## How it compares
 
-| | Heimdall | mem0 | Claude Memory | Letta (MemGPT) | cAST /
-grep |
+| | **Heimdall** | mem0 | Claude Memory | Letta (MemGPT) | cAST / grep |
 |---|---|---|---|---|---|
 | Scope | **All your repos, one graph** | per-app/per-user | per-conversation/account | per-agent | per-repo |
 | Runs on CPU only | **yes** | cloud or self-host | cloud | self-host | yes |
@@ -119,9 +118,9 @@ Real session output (abridged):
 ```
 $ kb_search "portfolio optimization jam optimizer"
 == retrieve (hybrid ranked): portfolio optimization jam optimizer
-   1. [STRONG] cov83%  poker jam_opt optimizer — ~/Repos/poker-bot/tools
-      heads-up jam/fold EV optimizer, edited 2026-08-14
-   2. [WEAK]   TypeE excel build — ~/Desktop/Shepherd Ventures/MVO2
+   1. [STRONG] cov83%  portfolio optimizer — ~/work/quant-bot/src
+      EV-optimizer entry point, edited 2026-08-14
+   2. [WEAK]   excel report builder — ~/work/reports/excel
 ```
 
 Every hit carries a trust verdict computed against the live filesystem — not a cached embedding score.
@@ -233,23 +232,37 @@ Extraction is tree-sitter AST parsing via a Python bridge, **not an LLM call**: 
 
 ## Harness integration
 
-| Harness | Command | Integration |
-|---|---|---|
-| **Pi** | `heimdall init --harness pi` | native extensions: `kb_search`/`kb_insert`/`kb_sync` tools, edit autosync, session orientation |
-| **Claude Code** | `heimdall init --harness claude-code` | PostToolUse hook emits path hints + memory snippet |
-| **Codex CLI** | `heimdall init --harness codex` | `AGENTS.md` search/insert instructions |
-| **Cursor** | `heimdall init --harness cursor` | rules file with search-first workflow |
-| **Windsurf** | `heimdall init --harness windsurf` | rules file with search-first workflow |
+One command wires the **full enforcement stack** into any supported harness: memory rules in the agent's instruction file, an MCP server (`kb_search` / `kb_insert` / `kb_sync`), and a guard hook that warns when the agent falls back to `ls`/`grep`/`find` chains instead of searching memory:
 
-On this machine the Pi extensions are live at `~/.pi/agent/extensions/kb-*.ts`. The Claude Code hook resolves the CLI once at init (`npm root -g`) and falls back to a PATH shim; it stays fast and never writes the graph.
+```bash
+heimdall init --harness claude-code   # or codex, cursor, pi, opencode, gemini-cli, deepseek
+heimdall init --detect                # list harnesses found on this machine
+heimdall mcp                          # raw stdio MCP server (for anything else)
+HEIMDALL_NO_AUTOINIT=1 npm i -g @arihantdeva/heimdall   # skip auto-setup
+```
+
+`npm i -g` runs a best-effort postinstall that auto-wires every detected harness (never fails the install; opt out with `HEIMDALL_NO_AUTOINIT=1`).
+
+| Harness | Command | Rules file | MCP | Guard hook |
+|---|---|---|---|---|
+| **Claude Code** | `init --harness claude-code` | `~/.claude/CLAUDE.md` | ✅ `settings.json` | ✅ PostToolUse hook |
+| **Codex CLI** | `init --harness codex` | `~/AGENTS.md` | ✅ `config.toml` | rules only |
+| **Cursor** | `init --harness cursor` | `.cursor/rules/heimdall.mdc` | ✅ `mcp.json` | rules only |
+| **Pi** | `init --harness pi` | `~/.pi/agent/AGENTS.md` | native tools | ✅ kb-search-guard extension |
+| **OpenCode** | `init --harness opencode` | AGENTS.md plugin dir | ✅ `opencode.json` | ✅ plugin hook |
+| **Gemini CLI** | `init --harness gemini-cli` | `~/.gemini/GEMINI.md` | ✅ `settings.json` | rules only |
+| **DeepSeek** *(experimental)* | `init --harness deepseek` | `~/.deepseek/AGENTS.md` | ✅ `settings.json` | ✅ PostToolUse hook |
+| Anything else | `heimdall mcp` | your rules | ✅ stdio server | — |
+
+Every adapter merges into existing config files (never clobbers your keys), is idempotent on re-run, and embeds the same canonical rule block — no per-harness rule drift. The DeepSeek adapter is experimental: DeepSeek's published harness config format may differ; verify paths after running init.
 
 ## Usage
 
 ```bash
 heimdall search "excel tracker portfolio optimization"   # ranked + verified knowledge search
-heimdall insert --title "poker jam_opt optimizer" \
-  --body "~/Repos/poker-bot/tools — heads-up jam/fold EV optimizer" \
-  --keywords poker,optimize                              # record reusable work
+heimdall insert --title "portfolio optimizer" \
+  --body "~/work/quant-bot/src — EV-optimizer entry point" \
+  --keywords portfolio,optimize                              # record reusable work
 heimdall init --harness claude-code                      # wire into your harness (idempotent)
 heimdall doctor                                          # daemon + index health
 ```
