@@ -1,0 +1,320 @@
+# heimdall（本地二开版）开发与运维手册
+
+跨仓库的持久记忆层：一次 `heimdall search` 替代十几条 `grep` / `find` / `ls`，
+回答「我以前是不是解决过类似的问题」。
+
+本文档描述**本机这套实际在跑的部署**，不是上游 README 的翻译。
+
+---
+
+## 1. 这是什么，和上游什么关系
+
+| | |
+|---|---|
+| 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT） |
+| 上游后端 | <https://github.com/NanoNets/Graft>（**本部署未使用**） |
+| 本地路径 | `/Users/mesay/AI/heimdall` |
+| 本地分支 | `local-sqlite-backend`（基于上游 `fcbb377`） |
+| 二开提交 | `d1452df` |
+
+上游要跑起 `search` / `doctor`，需要从源码编译 Graft（C++）、下载 bge-m3 gguf
+嵌入模型、再配一个 launchd daemon。本部署把后端换成了 `node:sqlite` + FTS5，
+**免编译、免模型、免额外 daemon**，上游的 reconciler、journal、信任判定层、
+harness 接线全部原样复用。
+
+代价是**只有词法检索（BM25 + IDF），没有向量语义**。见第 8 节。
+
+---
+
+## 2. 架构
+
+```mermaid
+flowchart TB
+    subgraph W["写入侧（单写者）"]
+        HOOK["Claude Code PostToolUse 钩子<br/>Write / Edit 后触发"]
+        CLI["heimdall hint PATH"]
+        HINTS["~/.heimdall/hints.jsonl<br/>只追加，无需持锁"]
+        DAEMON["heimdall daemon（launchd 常驻）<br/>fs.watch + 消费 hints + 定期审计<br/>独占 reconciler.lock"]
+        JOURNAL["~/.heimdall/journal.db<br/>权威事实：路径 / 符号 / 跨文件边"]
+        HOOK --> HINTS
+        CLI --> HINTS
+        HINTS --> DAEMON
+        DAEMON -->|"从磁盘重读文件<br/>算出期望状态"| JOURNAL
+    end
+
+    subgraph R["读取侧"]
+        SEARCH["heimdall search"]
+        VERIFY["kb_search_verify.py<br/>查询时回磁盘复核<br/>STRONG / WEAK / REBUILT / STALE"]
+        SEARCH --> VERIFY
+    end
+
+    JOURNAL -->|"投影（可重建）"| STORE
+    STORE["~/.graft/graft.db<br/>SQLite FTS5 检索索引"]
+    STORE --> SEARCH
+
+    style DAEMON fill:#2d4a5e,color:#fff
+    style JOURNAL fill:#4a3a5e,color:#fff
+    style STORE fill:#3a5e42,color:#fff
+```
+
+两条关键设计（来自上游，值得理解）：
+
+1. **单写者 + 电平触发**。钩子从不告诉图「改了什么」，只说「这个路径可能变了」。
+   reconciler 拿到路径后回磁盘重读，让图去匹配文件。跑两次和跑一次结果完全相同，
+   所以并发编辑、漏事件、乱序事件都无害。
+2. **journal 是权威，索引是投影**。`graft.db` 随时可以删掉重建，
+   `journal.db` 才是事实来源。
+
+---
+
+## 3. 从零安装
+
+依赖：Node ≥ 22.5（本机 v26.3.0，`node:sqlite` 需要它）、Python 3（本机 3.13.7）。
+
+```bash
+# 1) 取代码
+git clone https://github.com/ArihantDeva/heimdall ~/AI/heimdall
+cd ~/AI/heimdall && git checkout local-sqlite-backend
+
+# 2) 上 PATH（graft-lite 必须叫 graft，上游按这个名字找后端）
+mkdir -p ~/.local/bin
+ln -sf ~/AI/heimdall/bin/heimdall.js      ~/.local/bin/heimdall
+ln -sf ~/AI/heimdall/bin/graft-lite.mjs   ~/.local/bin/graft
+
+# 3) tree-sitter（决定索引深度：有 = 符号级 L3，无 = 只到文件级 L1）
+python3 -m venv ~/.heimdall/venv
+~/.heimdall/venv/bin/pip install tree_sitter \
+  tree_sitter_python tree_sitter_javascript tree_sitter_typescript tree_sitter_java
+
+# 4) 接线 Claude Code（写 PostToolUse 钩子到 ~/.claude/settings.json）
+heimdall init --harness claude-code
+
+# 5) 配索引范围（见第 4 节），然后首次全量索引
+heimdall daemon --once --scan     # 本机 6449 文件，约 47 秒
+
+# 6) 常驻（见第 6 节）
+launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
+
+heimdall doctor                   # 应输出 HEALTHY
+```
+
+> `GRAFT` 环境变量不需要设置——代码默认就找 `~/.local/bin/graft`，
+> 正好是上面软链的位置。
+
+---
+
+## 4. 配置
+
+`~/.heimdall/config.json`：
+
+```json
+{
+  "version": 1,
+  "harness": "claude-code",
+  "roots": { "~/AI": "max", "~/Code": "max" },
+  "exclude": [
+    "~/AI/Code/generative-ai-for-beginners",
+    "~/AI/it-tools",
+    "~/AI/Code/DiffSynth-Studio",
+    "~/AI/rag-project01-framework",
+    "~/AI/Code/llm-course-basic",
+    "~/AI/Code/LangChain-Tutorials",
+    "~/AI/heimdall/vendor"
+  ]
+}
+```
+
+- **`roots`** — 索引范围 + 深度。`max` 表示这台机器能做到的最深级别。
+  深度阶梯：`path`（存在）→ `file`（+ 语言、描述）→ `symbol`（+ 每个顶层定义，
+  带 `file:line`）→ `graph`（+ import / call / inherits 边）。
+  `symbol` 和 `graph` 都需要 tree-sitter，没装则自动降级到 `file`，
+  `heimdall doctor` 会说明原因，而不是安装失败。
+- **`exclude`** — 前缀列表（本地新增）。用来排除 clone 来的三方仓库：
+  教程类仓库动辄几十种语言的 README，会把检索结果淹没。
+
+**自动排除，不需要手写**：`node_modules` / `.git` / `.venv` / `dist` / `build` /
+`target` / `.idea` / `coverage` / `site-packages` 等目录，各类 lock 文件，
+以及**全部凭证文件**（`.env*` / `*.pem` / `*.key` / `id_rsa` / `secrets.*` …）。
+
+> ⚠️ 凭证排除是硬要求，不要放宽。索引库存的是**明文全文**，
+> 一旦 `.env` 进了索引，任何一次 `kb_search` 都可能把 API key 直接打进
+> agent 的上下文。规则在 `bin/lib/reconcile.mjs` 的 `SECRET_DENY`，
+> 回归测试在 `tests/local-patches.test.mjs`。
+
+改完 `roots` 或 `exclude` 后需要重建索引（第 6 节）。
+
+---
+
+## 5. 日常使用
+
+### 检索
+
+```bash
+heimdall search "语音转写 生成字幕" -n 6 --no-explore
+heimdall search "redis 连接池" --scope antigravity     # 限定路径含某关键字
+heimdall search "docker 部署"                          # 去掉 --no-explore：附带关键词相关的既往工作
+```
+
+结果每条带**可信度标记**，这是能不能直接用的依据：
+
+| 标记 | 含义 | 该怎么做 |
+|---|---|---|
+| `STRONG` | 路径真实存在，且文件正文确实包含查询词 | 直接读 |
+| `WEAK` | 只有词法匹配，正文没验证上 | 瞄一眼，别当结论 |
+| `REBUILT` | 文件移动过，索引已自动重锚 | 可信，用新路径 |
+| `STALE` / `REMOVED` | 路径已消失，节点已清理 | 忽略 |
+| `NOPATH` | 手工录入的知识条目，本来就没有文件锚点 | 正常 |
+
+`content:N%` 是查询词在**文件正文**里的覆盖率，比 `cov` 更有参考价值
+（`cov` 只算标题和摘要，对 file 节点恒为 0）。
+
+### 录入可复用的结论
+
+```bash
+heimdall insert --title "标题" --body "结论正文" --keywords k1,k2
+```
+
+### 在 Claude Code 里用
+
+已装 skill `~/.claude/skills/heimdall-recall/SKILL.md`。问「我以前是不是做过 X」
+或需要跨项目找东西时会自动触发，先查索引再决定要不要 grep。
+
+---
+
+## 6. 运维
+
+### 常驻服务
+
+LaunchAgent：`~/Library/LaunchAgents/com.heimdall.reconciler.plist`
+（`RunAtLoad` + `KeepAlive`，开机自启、崩溃重拉）
+
+```bash
+launchctl list | grep heimdall                 # 查存活（第二列 0 = 正常）
+launchctl unload ~/Library/LaunchAgents/com.heimdall.reconciler.plist   # 停
+launchctl load   ~/Library/LaunchAgents/com.heimdall.reconciler.plist   # 起
+tail -f ~/.heimdall/logs/reconciler.log        # 看日志
+```
+
+### 例行检查
+
+```bash
+heimdall doctor            # 综合健康检查，应输出 HEALTHY（约 0.4 秒）
+heimdall verify --json     # 只读漂移检查；有漂移 exit 1
+graft stats                # 索引规模
+```
+
+`verify` 输出里的 `pending` 是**未解析的跨文件边**（比如 import 了三方库，
+目标符号不在索引内），不是待办队列，数字大属正常。`queued` 才是待处理的
+hint 队列，长期非 0 才说明 daemon 没在消费。
+
+### 重建索引
+
+改了 `roots` / `exclude`，或怀疑索引脏了：
+
+```bash
+launchctl unload ~/Library/LaunchAgents/com.heimdall.reconciler.plist
+rm -f ~/.heimdall/reconciler.lock ~/.heimdall/journal.db* ~/.graft/graft.db*
+heimdall daemon --once --scan          # 本机约 47 秒
+launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
+```
+
+只重建检索索引、保留 journal 是不行的——投影是在 reconcile 过程中写的，
+两个库要一起清。
+
+### 磁盘占用
+
+当前：约 24500 个节点、49458 条边，`journal.db` ~71M、`graft.db` ~56M，加 WAL 约 150M。
+
+> 首次 `--scan` 后 `graft stats` 会显示约 33000 个节点，随后被定期审计收敛到
+> 约 24500 —— 这是自愈在清理首扫的冗余投影，不是掉数据。判断标准是
+> `heimdall verify --json` 里的 `nodes` 和 `graft stats` 的 `n_nodes` 是否一致
+> （差值应等于你手工 `insert` 的知识条目数）。
+WAL 涨得比较快，定期收一下：
+
+```bash
+launchctl unload ~/Library/LaunchAgents/com.heimdall.reconciler.plist
+sqlite3 ~/.graft/graft.db   "PRAGMA wal_checkpoint(TRUNCATE); VACUUM;"
+sqlite3 ~/.heimdall/journal.db "PRAGMA wal_checkpoint(TRUNCATE); VACUUM;"
+launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
+```
+
+### 故障排查
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| `another writer holds the lock — exiting` | 有残留进程。`pgrep -fl heimdall` 找出来 kill，再删 `~/.heimdall/reconciler.lock` |
+| 搜不到刚写的文件 | 看 daemon 存活 + `~/.heimdall/logs/reconciler.log`；正常应在 4 秒内入索引 |
+| 结果全是 `WEAK` | 查询词太抽象。词法检索认具体的词（`"faster-whisper 转写 SRT"`），不认描述（`"处理音频的那个东西"`） |
+| `doctor` 卡很久 | 本地已修（macOS 无 GNU `timeout`）。若换机器仍卡，检查 `bin/kb-health.sh` 的 perl 兜底是否生效 |
+| 索引膨胀 | 检查 `exclude` 是否漏了大的三方 clone；`DIR_DENY` 只挡目录名，不挡整个仓库 |
+
+### 跟上游同步
+
+```bash
+git fetch origin main
+git rebase origin/main            # 冲突集中在下表这几个文件
+npm test                          # 214 个测试必须全绿
+heimdall daemon --once --scan     # 契约有变则重建
+```
+
+上游若把后端换成 daemon 协议（Roadmap 里有 `MCP server mode` 和
+`heimdall init --backend`），`bin/graft-lite.mjs` 的 CLI 契约可能要跟着改。
+契约测试在 `tests/graft-lite.test.mjs`，先跑它就知道断在哪。
+
+---
+
+## 7. 二开改动清单
+
+分支 `local-sqlite-backend`，提交 `d1452df`。
+
+### 新增
+
+| 文件 | 作用 |
+|---|---|
+| `bin/lib/kb-store.mjs` | 存储层：FTS5 + BM25；CJK 切 bigram；IDF 加权覆盖率排序 |
+| `bin/graft-lite.mjs` | graft 协议兼容 CLI（`insert` `delete` `get` `retrieve` `explore` `query` `stats`） |
+| `bin/lib/sink.mjs` → `SqliteSink` | 进程内写入。上游每插一个节点 fork 一次 graft 进程（约 70ms），6449 个文件因此要约 40 分钟；改为进程内后 **47 秒** |
+| `tests/graft-lite.test.mjs` | graft 协议契约测试（8 例） |
+| `tests/local-patches.test.mjs` | 下述修复的回归测试（6 例） |
+
+### 修复的上游 bug（都与后端无关，上游同样中招）
+
+| 文件 | 问题 | 后果 |
+|---|---|---|
+| `bin/kb_search_verify.py` | symbol 节点锚点是 `path:line`，行号没剥掉 | `os.path.exists()` 恒 False → 正确节点被判 `STALE` 后**删除**。搜一次就啃掉一块符号索引 |
+| `bin/kb_search_verify.py` | 分词正则只认 ASCII | 中文查询提取出空集合 → `cov` 恒 0、`content_score` 恒 `None` → 一律判 `WEAK`。STRONG/WEAK 这个核心信号对中文完全失效 |
+| `bin/kb-health.sh` | 用了 GNU `timeout`，macOS 不带 | 每个调用都 command-not-found → 误判 daemon 挂了 → 进 10 分钟空转后失败。改用 perl 兜底（`exec` 失败必须显式 `exit 127`，否则会把「后端不存在」伪装成健康）。冒烟查询也不再硬编码作者个人库里的短语 |
+| `bin/lib/reconcile.mjs` | 无凭证文件过滤 | 正文入索引后 `.env` 明文会进库 —— 加 `SECRET_DENY`。同时补 IDE / 构建产物 / lock 文件规则，以及 `config.exclude` |
+
+### 一处设计补齐
+
+`sink.mjs` 给 file 节点补了**文件正文入 FTS**（只进 FTS，不进 `nodes` 表，
+所以结果展示仍是短 body）。上游 file 节点的 body 只存路径，靠 embedding 硬扛
+语义匹配；换成词法后端后不索引正文就基本没有召回。单文件上限 96KB，
+二进制跳过。
+
+---
+
+## 8. 已知限制与取舍
+
+1. **纯词法检索，没有向量语义。**
+   用具体的词有效，抽象描述无效。
+   升级路径写在 `bin/graft-lite.mjs` 顶部的 `ponytail:` 注释里：
+   在 `search()` 里并一路 embedding 召回，和 BM25 结果做 RRF 融合。
+   本地嵌入模型是唯一的新增依赖，其余架构不用动。
+
+2. **`explore`（图游走）是简化实现。**
+   上游靠 graft 的图结构做 beam search，这里退化成「取 top 命中的 keywords
+   再召回一轮」。journal 里其实有 49458 条边（`heimdall verify` 可见），
+   但没有投影到检索索引 —— 这是下一个值得做的点。
+
+3. **Go / Rust 只能到文件级。**
+   `vendor/graphify` 的 tree-sitter 语言表里没有这两个（有 python / js / ts /
+   java / c / cpp / c# / kotlin / scala / php / ruby / lua / swift）。
+
+4. **上游测试 `EC-035` 偶发失败。**
+   mtime 秒级精度的时序问题，原版跑 4 次红 2 次，与本地改动无关。
+
+5. **索引库无加密。**
+   `~/.graft/graft.db` 是明文全文。凭证文件已排除，但如果你的源码里硬编码了
+   密钥，它照样会进索引。这是又一个别在代码里写密钥的理由。
