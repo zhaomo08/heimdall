@@ -269,6 +269,14 @@ launchctl load   ~/Library/LaunchAgents/com.heimdall.reconciler.plist   # 起
 tail -f ~/.heimdall/logs/reconciler.log        # 看日志
 ```
 
+日志轮转：`~/Library/LaunchAgents/com.heimdall.logrotate.plist` 每天 04:17 跑
+`scripts/rotate-log.sh`，超过 5MB 就压缩成 `reconciler.log.1.gz` 并原地截断，保留 3 份。
+launchd 以追加模式写日志，截断安全，daemon 不用重启。
+
+> 日志暴涨先查是不是有文件在被反复重建，别只想着轮转：
+> `sqlite3 ~/.heimdall/journal.db 'select generation,path from paths order by generation desc limit 10'`
+> —— 2026-09 就是 shortreel 的 `.project.json.lock` 一个文件被重建了 150 万次。
+
 ### 例行检查
 
 ```bash
@@ -390,6 +398,7 @@ launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
 | `bin/kb_search_verify.py` | 分词正则只认 ASCII | 中文查询提取出空集合 → `cov` 恒 0、`content_score` 恒 `None` → 一律判 `WEAK`。STRONG/WEAK 这个核心信号对中文完全失效 |
 | `bin/kb-health.sh` | 用了 GNU `timeout`，macOS 不带 | 每个调用都 command-not-found → 误判 daemon 挂了 → 进 10 分钟空转后失败。改用 perl 兜底（`exec` 失败必须显式 `exit 127`，否则会把「后端不存在」伪装成健康）。冒烟查询也不再硬编码作者个人库里的短语 |
 | `bin/lib/reconcile.mjs` | 无凭证文件过滤 | 正文入索引后 `.env` 明文会进库 —— 加 `SECRET_DENY`。同时补 IDE / 构建产物 / lock 文件规则，以及 `config.exclude` |
+| `bin/lib/reconcile.mjs` | 运行时高频变动文件（`*.lock` / `*.db` / `*.sqlite` 及 `-wal/-shm` / `*.log`）照样入索引 | daemon 无限重建（单个锁文件 150 万次），日志 5 周涨到 48 万行。加 `CHURN_DENY`；并抽出 `denied()` 让 reconcile/audit 也认排除规则 —— 否则规则后加时，已入索引的同类文件永远撤不掉，还会被 audit 反复判漂移 |
 
 ### 一处设计补齐
 

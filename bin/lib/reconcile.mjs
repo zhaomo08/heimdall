@@ -16,6 +16,9 @@ const DIR_DENY = /\/(node_modules|\.git|__pycache__|\.venv|venv|dist|build|out|t
 // 索引噪音不是"少几条结果"，是排名被稀释到工具没法用。锁文件、IDE 配置、
 // 构建产物没有"我以前解决过吗"的价值。
 const FILE_DENY = /\/(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Cargo\.lock|go\.sum|composer\.lock|\.DS_Store)$/;
+// 运行中的程序不停改写的文件：锁、数据库、日志。没有检索价值，却会让 daemon
+// 无限重建 —— shortreel 的 .project.json.lock 一个文件就重建了 150 万次。
+const CHURN_DENY = /\.(lock|db|sqlite3?|log)(-wal|-shm|-journal)?$/i;
 // 凭证文件绝不入索引。索引库存的是明文全文，一旦收进来，任何一次 kb_search
 // 都可能把 API key 直接打到 agent 的上下文里。
 const SECRET_DENY = /\/(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|\.htpasswd|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.*\.(pem|key|p12|pfx|jks|keystore|ppk)|.*(secret|credential)s?\.(json|ya?ml|toml|txt)|service-account.*\.json)$/i;
@@ -39,7 +42,14 @@ export function skipPath(path, home, cfg = (_skipCfg ??= loadConfig())) {
     const e = (ex.startsWith("~/") && home ? home + ex.slice(1) : ex).replace(/\/+$/, "");
     if (path === e || path.startsWith(e + "/")) return true;
   }
-  return DIR_DENY.test(path) || FILE_DENY.test(path) || SECRET_DENY.test(path);
+  return denied(path);
+}
+
+/** 按文件名/目录就该排除的路径。和 skipPath 的区别：不含 /tmp、home 位置、
+ *  config.exclude 这些"在哪"的规则，只看"是什么"，所以能安全用在 reconcile
+ *  和 audit 里 —— 规则后加时，已入索引的同类文件靠它撤出去。 */
+export function denied(path) {
+  return DIR_DENY.test(path) || FILE_DENY.test(path) || CHURN_DENY.test(path) || SECRET_DENY.test(path);
 }
 
 /**
@@ -59,7 +69,7 @@ export function reconcilePath(ctx, path) {
   const startGeneration = journal.generation(path);
 
   // ── absent: retract everything this path owns ──────────────────────────
-  if (!existsSync(path) || !safeIsFile(path)) {
+  if (!existsSync(path) || !safeIsFile(path) || denied(path)) {
     const owned = journal.ownedNodes(path);
     for (const n of owned) if (n.sink_id) sink.delete(n.sink_id);
     const ok = journal.commit({
@@ -209,6 +219,11 @@ export function audit(ctx, { deep = false, enqueue = true } = {}) {
   const { journal } = ctx;
   const drift = [];
   for (const row of journal.allPaths()) {
+    // 被排除的路径：还在索引里就撤掉；已撤掉的别因为"磁盘上还在"判成 reappeared。
+    if (denied(row.path)) {
+      if (row.state === "present") drift.push({ path: row.path, why: "denied" });
+      continue;
+    }
     const there = existsSync(row.path) && safeIsFile(row.path);
     if (row.state === "present" && !there) {
       drift.push({ path: row.path, why: "missing" });

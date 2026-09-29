@@ -28,6 +28,14 @@ test("构建产物与锁文件被挡掉", () => {
     assert.equal(skipPath(`${HOME}/w/${f}`, HOME), true, f);
 });
 
+test("运行时高频变动文件（锁/数据库/日志）被挡掉，同名源码不误伤", () => {
+  for (const f of ["p/.project.json.lock", "p/.arcreel.db", "p/.arcreel.db-wal", "p/x.db-shm",
+                   "p/a.sqlite3", "p/a.sqlite-journal", "logs/app.log", "logs/cloudflared.err.log"])
+    assert.equal(skipPath(`${HOME}/w/${f}`, HOME), true, f);
+  for (const f of ["src/lock.py", "src/db.ts", "src/log.go", "src/blog.md", "docs/dbconfig.md"])
+    assert.equal(skipPath(`${HOME}/w/${f}`, HOME), false, f);
+});
+
 test("exclude 前缀（三方 clone）生效", () => {
   const cfg = { exclude: ["~/w/vendorlib"] };
   assert.equal(skipPath(`${HOME}/w/vendorlib/a.py`, HOME, cfg), true);
@@ -81,4 +89,29 @@ test("sqlite 后端的 insert 必须真进检索索引（上游 0.6 改成只发
     { encoding: "utf8", env })).result.results;
   assert.ok(hits.some((h) => h.id_hex === id), "写入的条目必须能被检索到");
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("规则后加：已入索引的锁文件被 audit 撤出，之后不再反复判漂移", async () => {
+  const { Journal } = await import("../bin/lib/journal.mjs");
+  const { MemorySink } = await import("../bin/lib/sink.mjs");
+  const { audit, drain } = await import("../bin/lib/reconcile.mjs");
+  const { writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "heimdall-churn-"));
+  const journal = new Journal(join(dir, "journal.db"));
+  const ctx = { journal, sink: new MemorySink(), config: { depth: "max" }, cap: { max: "file" } };
+  try {
+    const p = join(dir, ".project.json.lock");
+    writeFileSync(p, "x");
+    // 模拟规则加上之前就索引进来的行
+    journal.commit({ path: p, startGeneration: journal.generation(p), hash: "h", size: 1, mtimeMs: 1,
+      depth: "file", capMax: "file", state: "present", nodes: [], edges: [], pending: [] });
+    assert.deepEqual(audit(ctx).map((d) => d.why), ["denied"]);
+    drain(ctx);
+    assert.equal(journal.getPath(p).state, "absent");
+    writeFileSync(p, "y"); // 文件还在、还在变
+    assert.deepEqual(audit(ctx), [], "撤掉后不应再被判 reappeared / mtime");
+  } finally {
+    journal.close(); rmSync(dir, { recursive: true, force: true });
+  }
 });
