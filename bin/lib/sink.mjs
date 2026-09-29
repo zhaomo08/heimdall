@@ -4,7 +4,6 @@
 // this behind an interface is what lets the invariant tests run without a
 // graft daemon, and is what makes "backends are pluggable" true in practice
 // rather than as an aspiration.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -64,11 +63,14 @@ export class SqliteSink {
 
 /** Graft-backed sink (NanoNets per-repo graph).
  *
- * The current @nanonets/graft product is a per-repo code-graph builder:
- * `graft build` (ingest) and `graft ask --json` (retrieval). There is no
- * global daemon API anymore. So the sink keeps the journal as the
- * authoritative index and uses `graft build` as the projection target for
- * each watched repo; retrieval runs `graft ask` per repo (see kb-search.sh).
+ * WRITE/RETRIEVE SPLIT (intentional; end-to-end proof lives in
+ * tests/e2e-fixture.test.mjs): the journal is the authoritative index of what
+ * should exist; `graft build` is a separate idempotent projection step that
+ * regenerates each watched repo's graph from disk (run by `index-bootstrap`
+ * / `heimdall index`, not per insert). Retrieval runs `graft ask --json` per
+ * repo (see kb-search.sh). Consequence: insert() returns a deterministic
+ * content-hash id and performs no I/O — durability comes from the journal,
+ * visibility comes from the next build.
  *
  * 本地部署默认不走这条路（用 SqliteSink），保留是为了跟上游少冲突。
  */

@@ -1,9 +1,10 @@
 {
   "name": "@arihantdeva/heimdall",
-  "version": "0.6.1",
+  "version": "0.12.4",
   "description": "Verified, self-healing knowledge layer for AI coding agents: cross-repo memory with trust verdicts, zero-token CPU-only indexing, hybrid retrieval",
   "license": "MIT",
   "keywords": [
+    "pi-package",
     "ai",
     "agent",
     "memory",
@@ -26,6 +27,17 @@
   "bin": {
     "heimdall": "bin/heimdall.js"
   },
+  "pi": {
+    "extensions": [
+      "./extensions"
+    ],
+    "video": "https://raw.githubusercontent.com/ArihantDeva/heimdall/main/docs/assets/demo.mp4",
+    "image": "https://raw.githubusercontent.com/ArihantDeva/heimdall/main/docs/assets/demo.png"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
   "files": [
     "bin/",
     "!bin/__pycache__/",
@@ -34,8 +46,18 @@
     "types/",
     "config/",
     "docs/adapters.md",
+    "docs/assets/",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "vendor/graft/",
+    "!vendor/graft/build/",
+    "!vendor/graft/third_party/llama.cpp/",
+    "!vendor/graft/models/",
+    "!vendor/graft/**/*.db",
+    "!vendor/graft/**/*.db-shm",
+    "!vendor/graft/**/*.db-wal",
+    "vendor/graphify/",
+    "!vendor/graphify/**/__pycache__/"
   ],
   "engines": {
     "node": ">=22.5"
