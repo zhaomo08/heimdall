@@ -1,5 +1,5 @@
 // cli-main.mjs — heimdall CLI dispatch. Thin wrappers over existing scripts.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
@@ -10,14 +10,20 @@ const ROOT = dirname(dirname(HERE)); // repo root
 const BIN = (n) => join(ROOT, "bin", n);
 const USAGE = `usage: heimdall <command>
 
-  init [--harness pi|claude-code|codex|cursor|windsurf|all]   configure backend + harness hooks
+  init [--harness pi|claude-code|codex|cursor|opencode|gemini-cli|deepseek|all]   configure backend + harness hooks
+  setup [--model ID | --model-path F] [--threads N] [--instances N]      hardware-fit graft config + daemon
+        [--accel auto|metal|cuda|cpu] [--graftd PATH] [--skip-daemon] [--detect-only]
   search "<query>" [-n N] [--scope S] [--no-explore]          ranked + verified knowledge search
   insert --title T --body B [--keywords k1,k2]                record reusable knowledge
+  ingest-email [--accounts a,b] [--limit N] [--root DIR]      index mailbox (read-only via cli-email)
   doctor                                                      daemon + index health check
 
   daemon [--once] [--scan] [--dry-run]                        run the single-writer reconciler
   reconcile [PATH ...] [--all]                                converge the graph now (holds the lock)
   verify [--deep] [--json]                                    report drift; exit 1 if any. read-only
+  history PATH                                                archived fact rows for PATH, newest first. READ-ONLY
+                                                              record: not advice — every row is already invalidated
+  score [--count-only]                                        graded health 0-100 from drift + stale counts; exit 1 if critical
   depth [PATH]                                                show requested/effective depth
   hint PATH ... | hint --stdin                                mark paths dirty (no lock needed)
 `;
@@ -73,16 +79,47 @@ async function runInsert(args) {
     }
   }
 
-  // @nanonets/graft has no `insert` — the journal is authoritative and the
-  // per-repo graph is rebuilt by `graft build`. Record the intent in the
-  // journal (hint queue) so the reconciler picks it up. (No graft binary
-  // required for insert — journal-only.)
+  // Materialize the fact where retrieval can see it: a markdown card under
+  // ~/heimdall-notes/facts/ (inside $HOME, outside any repo source tree, so
+  // graft builds and the embed walker both pick it up). The journal hint is
+  // still emitted for reconciliation, but the file IS the durable record —
+  // the old cwd-relative .fact.md target was never written by anything.
+  const FACTS_DIR = join(os.homedir(), "heimdall-notes", "facts");
+  let factPath = "";
+  try {
+    mkdirSync(FACTS_DIR, { recursive: true });
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+    const stamp = new Date().toISOString().slice(0, 10);
+    factPath = join(FACTS_DIR, `${stamp}-${slug || "fact"}.md`);
+    const kw = kws.length ? `keywords: ${kws.join(", ")}\n` : "";
+    const card = `# ${title}\n\n${kw}\n${body}\n\n(recorded ${new Date().toISOString()})\n`;
+    writeFileSync(factPath, card, "utf8");
+    console.log(`fact recorded: ${factPath}`);
+    // Immediate semantic visibility: upsert just this card into the live
+    // index (cheap single encode). Venv absence (Linux/0.7.0, issue #7) must
+    // never lose the fact — the file above is already durable; this only
+    // accelerates retrieval.
+    const venvPy = join(os.homedir(), ".heimdall", "venv", "bin", "python3");
+    if (existsSync(venvPy)) {
+      try {
+        spawnSync(venvPy,
+                  [BIN("embed-index.py"), "insert-card", factPath], { stdio: "ignore", timeout: 120_000 });
+      } catch (e) {
+        console.error(`WARN: semantic indexing of fact deferred (lands on next embed build): ${e.message?.split("\n")[0] ?? e}`);
+      }
+    } else {
+      console.log("note: no ~/.heimdall venv — fact saved to disk; it will be indexed on the next embed build");
+    }
+  } catch (e) {
+    console.error(`ERROR: could not write fact: ${e.message?.split("\n")[0] ?? e}`);
+    return 1;
+  }
+  // Journal intent for the reconciler (unchanged contract).
   try {
     const { emitHint } = await import("./hints.mjs");
     const { queueHintPath } = await import("./depth.mjs");
     const hintFile = queueHintPath();
-    const target = join(process.cwd(), title.replace(/[^a-zA-Z0-9_.-]/g, "_") + ".fact.md");
-    emitHint(hintFile, target, "insert:" + title);
+    emitHint(hintFile, factPath, "insert:" + title);
   } catch (e) {
     console.error(`ERROR: hint failed: ${e.message?.split("\n")[0] ?? e}`);
     return 1;
@@ -111,10 +148,6 @@ function runDoctor() {
   return sh(BIN("kb-health.sh"), []);
 }
 
-function configPath() {
-  return join(os.homedir(), ".heimdall", "config.json");
-}
-
 function writeConfig(harness) {
   mkdirSync(dirname(configPath()), { recursive: true });
   const cfg = existsSync(configPath())
@@ -125,18 +158,17 @@ function writeConfig(harness) {
 }
 
 import { installAdapter, detectHarnesses, KNOWN_HARNESSES } from "./adapters.mjs";
-const adaptersModule = () => ({ installAdapter, detectHarnesses, KNOWN_HARNESSES });
+import { configPath } from "./depth.mjs";
 
 function runInit(args) {
   if (args.includes("--detect")) {
-    const { detectHarnesses } = adaptersModule();
     const found = detectHarnesses();
     console.log(found.length ? found.join("\n") : "(no harness configs found)");
     return 0;
   }
   const i = args.indexOf("--harness");
   const harness = i >= 0 ? args[i + 1] : "pi";
-  const valid = [...adaptersModule().KNOWN_HARNESSES, "all"];
+  const valid = [...KNOWN_HARNESSES, "all"];
   if (!valid.includes(harness)) {
     console.error(`invalid --harness ${harness} (choose: ${valid.join("|")})`);
     return 1;
@@ -270,6 +302,131 @@ async function runVerify(args) {
   }
 }
 
+// Graded health score (C4, scoring half): pure arithmetic over issue counts.
+// Read-only like verify — no repair gating, no deletion decisions. Exit 1 only
+// when the band is critical, so CI can alert without any auto-repair loop.
+async function runScore(args) {
+  const bad = checkFlags("score", args, ["--count-only"]);
+  if (bad) return bad;
+  const { computeHealthScore, classifyDrift } = await import("./health-score.mjs");
+  const [{ Journal }, { audit }, { MemorySink }, { capability, journalPath, loadConfig }] =
+    await Promise.all([
+      import("./journal.mjs"), import("./reconcile.mjs"),
+      import("./sink.mjs"), import("./depth.mjs"),
+    ]);
+  const journal = new Journal(journalPath());
+  try {
+    // Same read-only audit shape as `verify`: stat-only unless --deep is ever
+    // added; never enqueues, never writes the sink.
+    const drift = audit(
+      { journal, sink: new MemorySink(), config: loadConfig(), cap: capability() },
+      { deep: false, enqueue: false },
+    );
+    const stale = countStale();
+    const counts = classifyDrift(drift);
+    // Fail-CLOSED on sensor loss (C4 review F1): a dead stale-scan must NOT
+    // raise the score by dropping its warnings. Count the missing reading as
+    // one warning and surface it explicitly.
+    const staleWarn = stale ? stale.stale : 0;
+    const staleIssue = stale ? 0 : 1;
+    const { score, band } = computeHealthScore({
+      errors: counts.errors,
+      warnings: counts.warnings + staleWarn + staleIssue,
+      infos: counts.infos,
+    });
+    const out = {
+      score, band,
+      issues: { ...counts, staleNodesPending: stale?.stale ?? null, staleNodesTotal: stale?.nodes ?? null,
+        staleScanFailed: !stale },
+    };
+    console.log(JSON.stringify(out, null, 2));
+    return band === "critical" ? 1 : 0;
+  } finally {
+    journal.close();
+  }
+}
+
+// Stale-node counters via kb-stale-scan.py --count-only (read-only sweep, no
+// find/rehome/delete). Absent DB → zero stale nodes counted, daemon liveness
+// must not masquerade as graph decay. Returns null when the scan itself fails
+// — caller scores that fail-closed (C4 review F1).
+function countStale() {
+  const r = spawnSync(
+    "python3", [BIN("kb-stale-scan.py"), "--count-only"],
+    { encoding: "utf8", timeout: 120_000 },
+  );
+  if (r.status !== 0) {
+    console.error(`WARN: stale scan unavailable (${(r.stderr || "").trim().split("\n")[0]}); scoring drift rows only (+1 warning for the dead sensor)`);
+    return null;
+  }
+  try { return JSON.parse(r.stdout); } catch { return null; }
+}
+
+async function runIngestEmail(args) {
+  const get = (f, dflt) => {
+    const i = args.indexOf(f);
+    return i >= 0 && i + 1 < args.length ? args[i + 1] : dflt;
+  };
+  const accounts = get("--accounts", "").split(",").filter(Boolean);
+  const limit = Number(get("--limit", "50"));
+  const root = resolve(process.cwd(), expandPath(get("--root", join("Repos", "email-archive"))));
+  const { ingestEmail, EMAIL_CLI } = await import("./ingest-email.mjs");
+  // Read-only boundary: only list/show ever reach cli-email.
+  const run = (sub, subArgs) => {
+    const r = spawnSync(EMAIL_CLI, [sub, ...subArgs], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    if (r.error) throw r.error;
+    return r.stdout ?? "";
+  };
+  try {
+    const summary = await ingestEmail({ accounts, limit, root, run });
+    console.log(`ingest-email: fetched ${summary.fetched}, wrote ${summary.written} card(s) under ${join(root, "graft")}`);
+    console.log("next: heimdall index   # embed cards into the global semantic layer (CPU-only)");
+    return 0;
+  } catch (e) {
+    console.error(`ingest-email failed: ${e.message?.split("\n")[0] ?? e}`);
+    return 1;
+  }
+}
+
+// ── fact history (C3) ──────────────────────────────────────────────────────
+// Read-only audit surface over the journal's fact_history table. This is a
+// RECORD of invalidated beliefs, not advice: every row printed here has been
+// retracted from the live graph. The [INVALIDATED] prefix and the footer make
+// that output contract unmissable — never act on these as current state.
+async function runHistory(args) {
+  const bad = checkFlags("history", args, []);
+  if (bad) return bad;
+  const target = args.find((a) => !a.startsWith("--"));
+  if (!target) {
+    console.error("usage: heimdall history PATH");
+    return 1;
+  }
+  const path = resolve(process.cwd(), expandPath(target));
+  const { Journal } = await import("./journal.mjs");
+  const { journalPath } = await import("./depth.mjs");
+  const journal = new Journal(journalPath());
+  try {
+    const rows = journal.factHistory(path);
+    if (!rows.length) {
+      console.log(`no fact history for ${path}`);
+      return 0;
+    }
+    for (const r of rows) {
+      const sup = r.superseded_by ? ` (superseded by ${r.superseded_by})` : "";
+      console.log(`[INVALIDATED] ${r.invalidated_at}\t${r.node_id}\tline ${r.line ?? "?"}${sup}`);
+      // v3 journals archive the fact text (C3 review B1); pre-v3 rows have
+      // nothing to show — the opaque id is all that survives.
+      if (r.fact_title) console.log(`  was: ${r.fact_title}`);
+      if (r.fact_body) console.log(`  ${r.fact_body.replace(/\n/g, " ⏎ ").slice(0, 300)}`);
+    }
+    // The output contract, stated where it cannot be skipped:
+    console.log(`\n${rows.length} archived row(s) for ${path} — history is a record, not advice; none of the above is currently believed.`);
+    return 0;
+  } finally {
+    journal.close();
+  }
+}
+
 async function runDepth(args) {
   const bad = checkFlags("depth", args, []);
   if (bad) return bad;
@@ -325,13 +482,17 @@ export async function main(argv) {
   const [cmd, ...rest] = argv;
   switch (cmd) {
     case "init": return runInit(rest);
+    case "setup": return (await import("./setup.mjs")).runSetup(rest);
     case "daemon": return runDaemon(rest);
     case "reconcile": return runReconcile(rest);
     case "verify": return runVerify(rest);
+    case "history": return await runHistory(rest);
+    case "score": return await runScore(rest);
     case "depth": return runDepth(rest);
     case "hint": return runHint(rest);
     case "search": return runSearch(rest);
     case "insert": return await runInsert(rest);
+    case "ingest-email": return await runIngestEmail(rest);
     case "doctor": return runDoctor();
     case "index": return runIndexCmd(rest);
     case "mcp": return (await import("./mcp-server.mjs")).serveMcp().then(() => 0);

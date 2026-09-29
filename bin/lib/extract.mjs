@@ -28,7 +28,7 @@ const LANG_BY_EXT = {
   ".json": "json", ".toml": "toml", ".sql": "sql", ".html": "html", ".css": "css",
 };
 
-export const languageOf = (path) => LANG_BY_EXT[extname(path).toLowerCase()] ?? "text";
+const languageOf = (path) => LANG_BY_EXT[extname(path).toLowerCase()] ?? "text";
 
 /**
  * Node ids must be unique across the whole graph. graphify derives ids from the
@@ -56,6 +56,10 @@ function appendFactState(nodes, edges, buf, path, fileNodeId, enabled) {
       kind: "fact",
       title: f.title,
       body: f.body,
+      // Journal columns (C3 review B1): the text must survive in the journal
+      // so the history trail can answer "what did we believe".
+      fact_title: f.title,
+      fact_body: f.body,
       keywords: f.keywords,
       line: f.line,
     });
