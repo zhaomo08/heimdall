@@ -328,8 +328,8 @@ launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
 ./scripts/sync-upstream.sh --prepare  # 快进 main，拉 sync/ 分支并合入
 ```
 
-`--prepare` 在 `../heimdall-sync` 建 worktree 做合并（本目录是 MCP / daemon 的现役
-代码，不能在这里切分支、留冲突标记）。按脚本末尾打印的清单在 worktree 里逐条验证，
+`--prepare` 在 `$TMPDIR/heimdall-sync` 建 worktree 做合并（本目录是 MCP / daemon 的现役
+代码，不能在这里切分支、留冲突标记；也不能放在 `~/AI`、`~/Code` 这些监听根下，否则会被整份索引）。按脚本末尾打印的清单在 worktree 里逐条验证，
 全过了再并回 `develop`，最后 `launchctl kickstart -k gui/$(id -u)/com.heimdall.reconciler`
 让 daemon 换上新代码（MCP 每次调用都 spawn 新进程，不用重启）。
 

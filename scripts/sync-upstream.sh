@@ -66,8 +66,9 @@ git rev-parse --verify -q "$BR" >/dev/null && { echo "分支 $BR 已存在，先
 git fetch -q . upstream/main:main || { echo "main 无法快进（混入了本地提交？）"; exit 1; }
 
 # 合并放到独立 worktree：本目录是 MCP / daemon 正在跑的代码，在这里切分支、
-# 留冲突标记，现役检索当场就坏。
-WT="$(cd .. && pwd)/heimdall-sync"
+# 留冲突标记，现役检索当场就坏。也不能放 ~/AI、~/Code 下：那是 daemon 的
+# 监听根，整份代码会被索引进来、删掉后再撤一遍（0.12.4 同步时踩过）。
+WT="${TMPDIR:-/tmp}/heimdall-sync"
 [ -e "$WT" ] && { echo "$WT 已存在，先处理掉它"; exit 1; }
 git worktree add -q -b "$BR" "$WT" develop
 ln -s "$PWD/node_modules" "$WT/node_modules" 2>/dev/null || true
