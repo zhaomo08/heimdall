@@ -8,6 +8,7 @@
 // Running it twice is identical to running it once. That single property is
 // what makes concurrent edits harmless.
 import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { desiredState, runBridge } from "./extract.mjs";
 import { depthFor, loadConfig, rank } from "./depth.mjs";
 import { renderNode } from "./sink.mjs";
@@ -38,18 +39,25 @@ export function skipPath(path, home, cfg = (_skipCfg ??= loadConfig())) {
     if (path.startsWith(`${home}/.`)) return true;
     if (path.startsWith(`${home}/Library/`)) return true;
   }
-  for (const ex of cfg.exclude ?? []) {
+  return excluded(path, cfg, home) || denied(path);
+}
+
+/** config.exclude 前缀命中。 */
+function excluded(path, cfg, home = homedir()) {
+  for (const ex of cfg?.exclude ?? []) {
     const e = (ex.startsWith("~/") && home ? home + ex.slice(1) : ex).replace(/\/+$/, "");
     if (path === e || path.startsWith(e + "/")) return true;
   }
-  return denied(path);
+  return false;
 }
 
-/** 按文件名/目录就该排除的路径。和 skipPath 的区别：不含 /tmp、home 位置、
- *  config.exclude 这些"在哪"的规则，只看"是什么"，所以能安全用在 reconcile
- *  和 audit 里 —— 规则后加时，已入索引的同类文件靠它撤出去。 */
-export function denied(path) {
-  return DIR_DENY.test(path) || FILE_DENY.test(path) || CHURN_DENY.test(path) || SECRET_DENY.test(path);
+/** 该排除的路径：文件名/目录规则 + 传入 cfg 时的 config.exclude。和 skipPath
+ *  的区别：不含 /tmp、home 点目录这些"在哪"的规则（测试沙箱就在 tmp 里），
+ *  所以能安全用在 reconcile 和 audit 里 —— 规则或 exclude 后加时，已入索引的
+ *  文件靠它撤出去（hint 在入队时就被 skipPath 滤掉了，走不到 reconcile）。 */
+export function denied(path, cfg = null) {
+  return DIR_DENY.test(path) || FILE_DENY.test(path) || CHURN_DENY.test(path) ||
+    SECRET_DENY.test(path) || excluded(path, cfg);
 }
 
 /**
@@ -69,7 +77,7 @@ export function reconcilePath(ctx, path) {
   const startGeneration = journal.generation(path);
 
   // ── absent: retract everything this path owns ──────────────────────────
-  if (!existsSync(path) || !safeIsFile(path) || denied(path)) {
+  if (!existsSync(path) || !safeIsFile(path) || denied(path, ctx.config)) {
     const owned = journal.ownedNodes(path);
     for (const n of owned) if (n.sink_id) sink.delete(n.sink_id);
     const ok = journal.commit({
@@ -220,7 +228,7 @@ export function audit(ctx, { deep = false, enqueue = true } = {}) {
   const drift = [];
   for (const row of journal.allPaths()) {
     // 被排除的路径：还在索引里就撤掉；已撤掉的别因为"磁盘上还在"判成 reappeared。
-    if (denied(row.path)) {
+    if (denied(row.path, ctx.config)) {
       if (row.state === "present") drift.push({ path: row.path, why: "denied" });
       continue;
     }

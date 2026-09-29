@@ -174,10 +174,11 @@ heimdall doctor                   # 应输出 HEALTHY
 ### 检索
 
 ```bash
-heimdall search "语音转写 生成字幕" -n 6 --no-explore
+heimdall search "语音转写 生成字幕" -n 6
 heimdall search "redis 连接池" --scope antigravity     # 限定路径含某关键字
-heimdall search "docker 部署"                          # 去掉 --no-explore：附带关键词相关的既往工作
 ```
+
+输出每行 `[判定] 分数%  路径  [符号名:行号]`，一次约 0.15 秒。
 
 结果每条带**可信度标记**，这是能不能直接用的依据：
 
@@ -189,8 +190,7 @@ heimdall search "docker 部署"                          # 去掉 --no-explore�
 | `STALE` / `REMOVED` | 路径已消失，节点已清理 | 忽略 |
 | `NOPATH` | 手工录入的知识条目，本来就没有文件锚点 | 正常 |
 
-`content:N%` 是查询词在**文件正文**里的覆盖率，比 `cov` 更有参考价值
-（`cov` 只算标题和摘要，对 file 节点恒为 0）。
+分数是查询词在**文件正文**里的覆盖率（手工笔记按标题+正文算）。
 
 ### 录入可复用的结论
 
@@ -284,6 +284,23 @@ heimdall doctor            # 综合健康检查，应输出 HEALTHY（约 0.4 �
 heimdall verify --json     # 只读漂移检查；有漂移 exit 1
 graft stats                # 索引规模
 ```
+
+检索质量评测（改检索逻辑、同步上游前后各跑一次对比）：
+
+```bash
+node scripts/eval-search.mjs -v   # hit@1/3/10、MRR，按 exact / concept 分组
+```
+
+评测集在 `eval/search-queries.json`：22 条，取自 Claude/Codex 真实搜过的词，
+答案都在磁盘上 grep 核实过。`exact` = 带专有名词/标识符，`concept` = 纯中文
+概念词查英文代码（纯词法的弱项）。`eval/` 已加进 `config.exclude`，否则评测文件
+自己逐字含所有查询，会霸占第一名。2026-09-30 基线：
+
+| 分组 | hit@1 | hit@3 | MRR |
+|---|---|---|---|
+| all (22) | 59% | 82% | 0.689 |
+| exact (13) | 69% | 92% | 0.782 |
+| concept (9) | 44% | 67% | 0.556 |
 
 `verify` 输出里的 `pending` 是**未解析的跨文件边**（比如 import 了三方库，
 目标符号不在索引内），不是待办队列，数字大属正常。`queued` 才是待处理的
@@ -395,6 +412,7 @@ launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
 | 文件 | 问题 | 后果 |
 |---|---|---|
 | `bin/kb_search_verify.py` | symbol 节点锚点是 `path:line`，行号没剥掉 | `os.path.exists()` 恒 False → 正确节点被判 `STALE` 后**删除**。搜一次就啃掉一块符号索引 |
+| `bin/kb_search_verify.py` | 每条候选都 spawn 一次 `graft get` 取正文，而 sqlite 的 retrieve 已经带了 | 一次检索启动 12 个 node 进程，延迟 0.55–0.9s → 改后 0.15s。输出同时精简为单分数、路径不重复（`cov` 对 file 节点恒 0，并排显示只会误导） |
 | `bin/kb_search_verify.py` | 分词正则只认 ASCII | 中文查询提取出空集合 → `cov` 恒 0、`content_score` 恒 `None` → 一律判 `WEAK`。STRONG/WEAK 这个核心信号对中文完全失效 |
 | `bin/kb-health.sh` | 用了 GNU `timeout`，macOS 不带 | 每个调用都 command-not-found → 误判 daemon 挂了 → 进 10 分钟空转后失败。改用 perl 兜底（`exec` 失败必须显式 `exit 127`，否则会把「后端不存在」伪装成健康）。冒烟查询也不再硬编码作者个人库里的短语 |
 | `bin/lib/reconcile.mjs` | 无凭证文件过滤 | 正文入索引后 `.env` 明文会进库 —— 加 `SECRET_DENY`。同时补 IDE / 构建产物 / lock 文件规则，以及 `config.exclude` |
@@ -417,10 +435,11 @@ launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
    在 `search()` 里并一路 embedding 召回，和 BM25 结果做 RRF 融合。
    本地嵌入模型是唯一的新增依赖，其余架构不用动。
 
-2. **`explore`（图游走）是简化实现。**
-   上游靠 graft 的图结构做 beam search，这里退化成「取 top 命中的 keywords
-   再召回一轮」。journal 里其实有 49458 条边（`heimdall verify` 可见），
-   但没有投影到检索索引 —— 这是下一个值得做的点。
+2. **没有 `explore` 二次召回（2026-09-30 去掉）。**
+   原实现「取 top 命中的 keywords 再召回一轮」，但节点 keywords 只有语言标签
+   （typescript / markdown），等于随机捞同语言文件：实测全是 WEAK、正文覆盖
+   0–33%，白占一半输出。`graft-lite explore` 命令还在（协议兼容），检索不再调用。
+   journal 里有跨文件边但没投影到检索索引，真要做"相关工作"应从这里入手。
 
 3. **Go / Rust 只能到文件级。**
    `vendor/graphify` 的 tree-sitter 语言表里没有这两个（有 python / js / ts /

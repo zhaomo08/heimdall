@@ -212,8 +212,9 @@ def main():
 
     rows = []
     for r in res[: max(N * 2, 8)]:
-        node = get_node(r.get("id_hex") or "")
-        node.update(r)
+        # sqlite 后端的 retrieve 已带 title/body，不必每条再 spawn 一次 `graft get`
+        # （12 条候选 = 12 个 node 进程，占了检索延迟的大头）。
+        node = dict(r) if "body" in r else {**get_node(r.get("id_hex") or ""), **r}
         title = node.get("title") or ""
         body = node.get("body") or ""
         hay = (title + " " + body).lower()
@@ -254,12 +255,19 @@ def main():
             seen[key] = row
     rows = sorted(seen.values(), key=lambda x: (x[0], x[1]))[:N]
 
-    print("  [%s — verified: STRONG=lex+path, REBUILT=path moved+node rebuilt, WEAK=semantic-only, STALE=path gone (auto-removed), REMOVED=deleted just now]" % label)
+    # 每条一行：判定 + 一个分数 + 路径 [+ 符号名]。分数优先用正文覆盖率
+    # （cov 只看标题摘要，对 file 节点恒 0，并排显示只会误导）；文件节点的
+    # 标题就是路径，不再重复打印。
+    print("  [%s]  STRONG=正文已核实可直接用  WEAK=未核实先看  NOPATH=手工笔记" % label)
     for i, (vrank, nsc, verdict, cov, path, title, cs) in enumerate(rows):
-        p = ("  " + path) if path else ""
-        cs_s = " content:%d%%" % int(cs * 100) if cs is not None else ""
-        print("  %2d. [%-6s] cov%02d%%%s  %s — %s" % (i + 1, verdict, int(cov * 100), cs_s, p, title))
-
+        pct = int((cs if cs is not None else cov) * 100)
+        name = title
+        if path:
+            # 符号节点标题是 "name() — /path:line"：只留 name 和行号
+            m = re.match(r"^(.*?) — (%s)(:\d+)?$" % re.escape(path), title)
+            name = (m.group(1) + (m.group(3) or "")) if m else ("" if title.startswith(path) else title)
+        tail = ("  " + name[:100]) if name else ""
+        print("  %2d. [%-6s] %3d%%  %s%s" % (i + 1, verdict, pct, path or "-", tail))
 
 if __name__ == "__main__":
     main()

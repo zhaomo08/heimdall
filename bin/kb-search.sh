@@ -18,12 +18,11 @@ Q="${1:?usage: kb-search \"<query>\" [-n N] [--scope S] [--no-explore]}"
 shift
 N=6
 SCOPE=""
-EXPLORE=1   # 上游的每仓库模型没有 explore 这一步，sqlite 后端要用
 while [ $# -gt 0 ]; do
 	case "$1" in
 		-n) [ $# -ge 2 ] && { N="${2:-6}"; shift 2; } || { N=6; shift; } ;;
 		--scope) [ $# -ge 2 ] && { SCOPE="${2:-}"; shift 2; } || shift ;;
-		--no-explore) EXPLORE=0; shift ;;
+		--no-explore) shift ;;
 		*) shift ;;
 	esac
 done
@@ -101,7 +100,7 @@ PYEOF
 
 
 # sqlite 后端：跨仓库单一 FTS5 索引（bin/graft-lite.mjs），不是上游的每仓库
-# 一张 graft 图。两段召回都过 kb_search_verify.py 拿 STRONG/WEAK 信任判定。
+# 一张 graft 图。召回结果过 kb_search_verify.py 拿 STRONG/WEAK 信任判定。
 run_sqlite() {
 	# 上游 0.11 删了全局 VERIFY（它那边已无调用方），sqlite 后端仍靠这个 CLI 出判定。
 	local VERIFY="$SCRIPT_DIR/kb_search_verify.py"
@@ -111,10 +110,9 @@ run_sqlite() {
 	R=$("$GRAFT" retrieve "$Q" --top-k 12 2>/dev/null)
 	printf '%s' "$R" | grep -q '"status": 0' || { echo "ERROR: graft-lite 无响应"; exit 1; }
 	python3 "$VERIFY" "$R" "top matches" "$SCOPE" "$N" "$Q"
-	if [ "$EXPLORE" = 1 ]; then
-		echo "== explore (关键词二次召回): $Q"
-		python3 "$VERIFY" "$("$GRAFT" explore "$Q" --depth 2 --beam 6 2>/dev/null)" "related" "$SCOPE" "$N" "$Q"
-	fi
+	# 不再跑 explore 二次召回：它拿命中节点的 keywords 再搜，而我们的 keywords 只有
+	# typescript/markdown 这类语言标签，等于随机捞同语言文件（实测全是 WEAK、正文
+	# 覆盖 0–33%），白占一半输出。--no-explore 仍接受，兼容旧调用。
 	exit 0
 }
 

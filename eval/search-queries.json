@@ -1,0 +1,27 @@
+{
+  "_doc": "检索评测集。query 取自真实会话（Claude/Codex 实际搜过的词），expect 是正则，前 K 条结果里任一 title 命中即算对。答案已在磁盘上 grep 核实（2026-09-30）。tag: exact=带专有名词/标识符；concept=纯中文概念词查英文代码（纯词法的弱项）。",
+  "queries": [
+    { "q": "faster-whisper 语音转写 音频 生成 SRT 字幕", "expect": "autoclip_mvp/src/utils/transcriber\\.py", "tag": "exact" },
+    { "q": "deepseek base_url api.deepseek.com model deepseek-v4", "expect": "shortreel/lib/(agent/agent_provider_catalog|config/registry)\\.py|novle_auto/app/model_providers\\.py", "tag": "exact" },
+    { "q": "OBSERVER_URL observer telegram-ai-hub docker compose Mini 部署", "expect": "ai-workflow-observer/(README\\.md|integrations/telegram-ai-hub/)", "tag": "exact" },
+    { "q": "小红书 卡片 渲染 png 1080x1440 图文 排版 导出图片", "expect": "xhs-satire/(render\\.mjs|README\\.md)", "tag": "exact" },
+    { "q": "memmy-agent skill 沉淀 hook turn_start capture", "expect": "memmy-agent/App/.*(memmy-memory/hook|memmy-resume-hook)", "tag": "exact" },
+    { "q": "MCP 工作台 对话+工具 笔记 博客 商品 邮件 MCP 工具调用", "expect": "imooc/products/mcp-scaffold/", "tag": "exact" },
+    { "q": "公众号文章 写作 风格 排版 封面", "expect": "wechat_beauty/", "tag": "exact" },
+    { "q": "Surge rule.conf Anthropic Claude MITM GitHub 脚本 规则顺序", "expect": "/Code/rule\\.conf$", "tag": "exact" },
+    { "q": "Scripting ParcelBoard script.json index.tsx", "expect": "awesome_script/scripts/ParcelBoard", "tag": "exact" },
+    { "q": "ArcReel project.json characters asset_image reference_videos", "expect": "shortreel/(lib|server)/", "tag": "exact" },
+    { "q": "program_video_skill 演员 剧本", "expect": "video_character/", "tag": "exact" },
+    { "q": "Google Flow 30秒 短剧 中文对白 角色一致", "expect": "shortreel/docs/research/storyboard-to-video-industry-survey\\.md", "tag": "exact" },
+    { "q": "ai-workflow-observer Cloudflare D1 Telegram 告警 scheduled handler", "expect": "ai-workflow-observer/", "tag": "exact" },
+    { "q": "redis 连接池", "expect": "llmops/api/internal/extension/redis_extension\\.py", "tag": "concept" },
+    { "q": "cloudflare tunnel 配置", "expect": "meeeting/MAC_PRO_RUNBOOK\\.md", "tag": "concept" },
+    { "q": "日志轮转", "expect": "heimdall/scripts/rotate-log\\.sh|shortreel/lib/infra/logging_config\\.py", "tag": "concept" },
+    { "q": "语音识别 转文字", "expect": "autoclip_mvp/src/utils/transcriber\\.py", "tag": "concept" },
+    { "q": "视频没有字幕 自动生成", "expect": "autoclip_mvp/src/utils/transcriber\\.py", "tag": "concept" },
+    { "q": "单写者 锁 进程存活 残留锁回收", "expect": "heimdall/bin/lib/lock\\.mjs", "tag": "concept" },
+    { "q": "中文 分词 全文检索", "expect": "heimdall/bin/lib/kb-store\\.mjs", "tag": "concept" },
+    { "q": "凭证文件 不入索引", "expect": "heimdall/bin/lib/reconcile\\.mjs", "tag": "concept" },
+    { "q": "上游同步 冲突 合并分支", "expect": "heimdall/scripts/sync-upstream\\.sh", "tag": "concept" }
+  ]
+}

@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 
 const HOME = "/Users/nobody";
 const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = dirname(HERE);
 
 test("凭证文件绝不入索引（索引库存明文，泄漏即等于把 key 打进 agent 上下文）", () => {
   for (const f of [".env", ".env.local", ".env.production", ".netrc", ".npmrc",
@@ -113,5 +114,56 @@ test("规则后加：已入索引的锁文件被 audit 撤出，之后不再反�
     assert.deepEqual(audit(ctx), [], "撤掉后不应再被判 reappeared / mtime");
   } finally {
     journal.close(); rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("config.exclude 后加：已入索引的文件同样被 audit 撤出", async () => {
+  const { Journal } = await import("../bin/lib/journal.mjs");
+  const { MemorySink } = await import("../bin/lib/sink.mjs");
+  const { audit, drain } = await import("../bin/lib/reconcile.mjs");
+  const { writeFileSync, mkdirSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "heimdall-excl-"));
+  const journal = new Journal(join(dir, "journal.db"));
+  const ctx = { journal, sink: new MemorySink(), config: { depth: "max" }, cap: { max: "file" } };
+  try {
+    mkdirSync(join(dir, "eval"));
+    const p = join(dir, "eval", "q.json");
+    writeFileSync(p, "{}");
+    journal.enqueue(p, "t"); drain(ctx);
+    assert.equal(journal.getPath(p).state, "present");
+    ctx.config = { ...ctx.config, exclude: [join(dir, "eval")] };
+    assert.deepEqual(audit(ctx).map((d) => d.why), ["denied"]);
+    drain(ctx);
+    assert.equal(journal.getPath(p).state, "absent");
+    assert.deepEqual(audit(ctx), []);
+  } finally {
+    journal.close(); rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sqlite 检索输出：单分数、路径不重复，且不再逐条 spawn graft get", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { writeFileSync, existsSync, chmodSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "heimdall-fmt-"));
+  try {
+    const f = join(REPO, "bin", "lib", "lock.mjs");
+    const marker = join(dir, "spawned");
+    const fake = join(dir, "graft");
+    writeFileSync(fake, `#!/bin/sh\ntouch ${marker}\necho '{}'\n`); chmodSync(fake, 0o755);
+    const res = { status: 0, result: { results: [
+      { id_hex: "a".repeat(32), title: f, body: f, score: 9 },
+      { id_hex: "b".repeat(32), title: `Lock() — ${f}:12`, body: `Lock() defined at ${f}`, score: 8 },
+    ] } };
+    const out = execFileSync("python3", [join(REPO, "bin", "kb_search_verify.py"), JSON.stringify(res), "top", "", "5", "lock pid"],
+      { encoding: "utf8", env: { ...process.env, GRAFT: fake } });
+    assert.ok(!existsSync(marker), "retrieve 已带 body 时不应再调 graft get");
+    assert.doesNotMatch(out, /cov\d/);
+    const line = out.split("\n").find((l) => l.includes(f));
+    assert.equal(line.split(f).length - 1, 1, `路径只出现一次: ${line}`);
+    assert.match(line, /\[(STRONG|WEAK)\s*\]\s+\d+%/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
