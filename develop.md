@@ -12,6 +12,7 @@
 | | |
 |---|---|
 | 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT，当前跟到 0.12.4） |
+| 我们的 fork | <https://github.com/zhaomo08/heimdall>（remote `origin`，只推这里，不向上游提 PR；上游更新走 sync 分支或 cherry-pick） |
 | 上游后端 | `@nanonets/graft`（npm，每仓库一张图）+ bge-m3 语义层（**本部署未使用**） |
 | 本地路径 | `/Users/mesay/AI/heimdall` |
 | remote | `upstream` → ArihantDeva/heimdall（**没有 origin**，本地未推远端） |
