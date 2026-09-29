@@ -62,22 +62,29 @@ BR="sync/upstream-$SHA"
 git rev-parse --verify -q "$BR" >/dev/null && { echo "分支 $BR 已存在，先处理掉它"; exit 1; }
 
 # main 只允许快进：有本地提交混进去就报错，绝不强推覆盖
-git checkout main -q
-git merge --ff-only upstream/main -q || { echo "main 无法快进（混入了本地提交？）"; git checkout develop -q; exit 1; }
+# 用 fetch 快进 main，不切走当前分支
+git fetch -q . upstream/main:main || { echo "main 无法快进（混入了本地提交？）"; exit 1; }
 
-git checkout -b "$BR" develop -q
-echo "已建 ${BR}，开始合并 main…"
-if git merge main --no-edit -q; then
+# 合并放到独立 worktree：本目录是 MCP / daemon 正在跑的代码，在这里切分支、
+# 留冲突标记，现役检索当场就坏。
+WT="$(cd .. && pwd)/heimdall-sync"
+[ -e "$WT" ] && { echo "$WT 已存在，先处理掉它"; exit 1; }
+git worktree add -q -b "$BR" "$WT" develop
+ln -s "$PWD/node_modules" "$WT/node_modules" 2>/dev/null || true
+echo "已建 ${BR}（worktree: ${WT}），开始合并 main…"
+if git -C "$WT" merge main --no-edit -q; then
   echo "✅ 自动合并成功，无冲突"
 else
-  echo "⚠️  有冲突，文件如下（解决后 git add + git commit）："
-  git diff --name-only --diff-filter=U | sed 's/^/     /'
+  echo "⚠️  有冲突，文件如下（在 $WT 里解决后 git add + git commit）："
+  git -C "$WT" diff --name-only --diff-filter=U | sed 's/^/     /'
 fi
 cat <<TIP
 
-验证清单（全过了再并回 develop）：
-  node --test "tests/**/*.test.mjs"          # 必须全绿，尤其 graft-lite 契约那 8 个
-  heimdall doctor                            # HEALTHY
-  heimdall search "语音转写 生成字幕" -n 3   # 有 STRONG 结果
-  git checkout develop && git merge $BR && git branch -d $BR
+验证清单（在 $WT 里跑，全过了再并回 develop）：
+  node --test tests/                         # 上游测试写死 /usr/bin/python3，本机失败先排除环境原因
+  HEIMDALL_BACKEND=sqlite node bin/heimdall.js doctor                        # HEALTHY
+  HEIMDALL_BACKEND=sqlite node bin/heimdall.js search "语音转写 生成字幕" -n 3   # 有 STRONG
+  insert 一条 → search 读回来 → graft delete <id>                             # 写入不丢
+  cd $PWD && git merge $BR && git worktree remove $WT && git branch -d $BR
+  launchctl kickstart -k gui/\$(id -u)/com.heimdall.reconciler             # daemon 换新代码
 TIP

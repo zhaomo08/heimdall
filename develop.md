@@ -11,7 +11,7 @@
 
 | | |
 |---|---|
-| 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT，当前 0.6.1） |
+| 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT，当前跟到 0.12.4） |
 | 上游后端 | `@nanonets/graft`（npm，每仓库一张图）+ bge-m3 语义层（**本部署未使用**） |
 | 本地路径 | `/Users/mesay/AI/heimdall` |
 | remote | `upstream` → ArihantDeva/heimdall（**没有 origin**，本地未推远端） |
@@ -328,15 +328,10 @@ launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
 ./scripts/sync-upstream.sh --prepare  # 快进 main，拉 sync/ 分支并合入
 ```
 
-`--prepare` 之后按脚本末尾打印的清单逐条验证，全过了再并回 `develop`：
-
-```bash
-node --test "tests/**/*.test.mjs"          # 必须全绿
-heimdall doctor                            # HEALTHY
-heimdall search "语音转写 生成字幕" -n 3   # 读：有 STRONG 结果
-heimdall insert --title t --body b && heimdall search "b" -n 1   # 写：必须能读回来
-git checkout develop && git merge sync/upstream-<sha> && git branch -d sync/upstream-<sha>
-```
+`--prepare` 在 `../heimdall-sync` 建 worktree 做合并（本目录是 MCP / daemon 的现役
+代码，不能在这里切分支、留冲突标记）。按脚本末尾打印的清单在 worktree 里逐条验证，
+全过了再并回 `develop`，最后 `launchctl kickstart -k gui/$(id -u)/com.heimdall.reconciler`
+让 daemon 换上新代码（MCP 每次调用都 spawn 新进程，不用重启）。
 
 **注意：无冲突 ≠ 安全，测试全绿也 ≠ 安全。** 0.6.1 那次合并踩到两个坑，都不报冲突、
 测试也全绿：
@@ -346,6 +341,17 @@ git checkout develop && git merge sync/upstream-<sha> && git branch -d sync/upst
 2. `runInsert` 被改成往 hint 队列丢一个 `<cwd>/<title>.fact.md` 的假路径
    （上游的 graft 没有 `insert`）。路径不存在，reconciler 见到就撤销，
    **静默丢数据**，而且返回 exit 0。→ 所以要**实测写入后能不能读回来**。
+
+0.12.4 那次（2026-09-29）又踩到两个：
+
+3. 上游 0.11 把 `kb_search_verify.py` 的判定 CLI 和 `kb-search.sh` 里的
+   `VERIFY=` 当死代码删了（它那边确实没调用方），而 `run_sqlite` 全靠它出判定。
+   `VERIFY=` 那几行是**自动合并删掉的，不报冲突**。→ 解法：verify.py 整份保留本地版，
+   `run_sqlite` 里用 `local VERIFY=` 自给自足，不再依赖全局变量。
+4. 上游测试写死 `/usr/bin/python3` + `PATH=/usr/bin:/bin`，本机的 `/usr/bin/python3`
+   是 Xcode 桩（未同意 license 时直接 exit 69），会冒出 ~20 个假红。
+   排查方法：临时把这两处换成 `/usr/local/bin/python3` 再跑，剩下的才是真问题。
+   `c11-observability` 需要上游语义层 venv 里的 sqlite-vec，sqlite 后端用不到，可忽略。
 
 上游换的是模型不是实现细节，凡是本地和上游语义分岔的地方，都要按行为验证，
 不能只看能不能 build、测试红不红。
@@ -372,7 +378,7 @@ git checkout develop && git merge sync/upstream-<sha> && git branch -d sync/upst
 | `bin/kb-search.sh` → `run_sqlite()` | 注册成上游可插拔机制里的 `sqlite` 后端 |
 | `bin/kb-health.sh` → 后端分岔 | `backend=sqlite` 时跑本地检查，上游的每仓库图检查原样保留 |
 | `bin/lib/backend.mjs` | 后端解析的唯一出处（env > config > graft），JS 侧和两个 shell 脚本口径一致 |
-| `cli-main.mjs` → `runInsert` | sqlite 后端走真 insert。上游 0.6 改成只发一个 `<cwd>/<title>.fact.md` 的 hint，那个路径不存在，reconciler 见到就撤销 = 静默丢数据 |
+| `cli-main.mjs` → `runInsert` | sqlite 后端走真 insert。上游 0.6 改成只发一个 `<cwd>/<title>.fact.md` 的 hint，那个路径不存在，reconciler 见到就撤销 = 静默丢数据。上游 0.11 起改成写 `~/heimdall-notes/facts/*.md` 卡片再建 embedding 索引，sqlite 后端仍先截走，不落卡片 |
 | `cli-main.mjs` → `runReconcile` | daemon 持锁时返回 0 并说明，不再报错。原来 exit 1 + 空 stdout 会让 MCP 的 `kb_sync` 一律 isError |
 
 ### 修复的上游 bug（都与后端无关，上游同样中招）
