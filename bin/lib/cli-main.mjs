@@ -456,6 +456,12 @@ async function runHint(args) {
     for (const m of raw.matchAll(/"((?:\/|~\/)[^"\\]{1,4096})"/g)) {
       paths.push(m[1].startsWith("~/") ? join(os.homedir(), m[1].slice(2)) : m[1]);
     }
+    // Codex's apply_patch carries its paths inside the patch text, usually
+    // relative to the payload's cwd, so the quoted-path scan above misses them.
+    const cwd = raw.match(/"cwd"\s*:\s*"([^"\\]+)"/)?.[1] ?? process.cwd();
+    for (const m of raw.matchAll(/\*\*\* (?:Add File|Update File|Delete File|Move to): ([^"\\]+)/g)) {
+      paths.push(resolve(cwd, expandPath(m[1].trim())));
+    }
   }
   if (!paths.length) {
     if (args.includes("--stdin")) return 0; // nothing path-like; not an error

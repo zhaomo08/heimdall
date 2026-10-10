@@ -507,6 +507,21 @@ ec("hint --stdin extracts json file_path", () => {
     assert.equal(r.status, 0);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+ec("hint --stdin resolves apply_patch headers against payload cwd", () => {
+  const home = mkdtempSync(join(tmpdir(), "heimdall-ec-si-"));
+  mkdirSync(join(home, ".heimdall"), { recursive: true });
+  try {
+    const r = spawnSync(process.execPath, [CLI, "hint", "--stdin"], {
+      input: JSON.stringify({ cwd: "/tmp/proj", tool_name: "apply_patch", tool_input: {
+        command: "*** Begin Patch\n*** Update File: src/a.py\n@@\n-x\n+y\n*** Add File: /abs/b.py\n+z\n*** End Patch\n" } }),
+      encoding: "utf8", env: { ...process.env, HOME: home },
+    });
+    assert.equal(r.status, 0);
+    const hinted = readFileSync(join(home, ".heimdall", "hints.jsonl"), "utf8");
+    assert.ok(hinted.includes('"/tmp/proj/src/a.py"'), hinted);
+    assert.ok(hinted.includes('"/abs/b.py"'), hinted);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
 
 // ── concurrency edges ─────────────────────────────────────────────────────
 ec("parallel CLI reconciles both complete (sandboxed HOME)", () => {
