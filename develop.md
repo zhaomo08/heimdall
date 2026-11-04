@@ -11,11 +11,11 @@
 
 | | |
 |---|---|
-| 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT，当前跟到 0.12.4） |
+| 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT，整体合并到 0.12.4；之后只 cherry-pick 共用核心，最近一次 2026-11-04 到 `0bce859`） |
 | 我们的 fork | <https://github.com/zhaomo08/heimdall>（remote `origin`，只推这里，不向上游提 PR；上游更新走 sync 分支或 cherry-pick） |
 | 上游后端 | `@nanonets/graft`（npm，每仓库一张图）+ bge-m3 语义层（**本部署未使用**） |
 | 本地路径 | `/Users/mesay/AI/heimdall` |
-| remote | `upstream` → ArihantDeva/heimdall（**没有 origin**，本地未推远端） |
+| remote | `upstream` → ArihantDeva/heimdall，`origin` → zhaomo08/heimdall |
 
 ### 分支约定
 
@@ -302,6 +302,10 @@ node scripts/eval-search.mjs -v   # hit@1/3/10、MRR，按 exact / concept 分�
 | exact (13) | 69% | 92% | 0.782 |
 | concept (9) | 44% | 67% | 0.556 |
 
+2026-11-04（同步后）：all hit@3 77% / MRR 0.629，concept hit@3 **56%**（比基线掉一条）。
+检索代码没变，掉的原因在索引内容：`ArcReel project.json …` 的 top1 是
+`shortreel/deploy/projects/` 下的运行时数据，挤掉了源码。
+
 `verify` 输出里的 `pending` 是**未解析的跨文件边**（比如 import 了三方库，
 目标符号不在索引内），不是待办队列，数字大属正常。`queued` 才是待处理的
 hint 队列，长期非 0 才说明 daemon 没在消费。
@@ -349,10 +353,33 @@ launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
 
 ### 跟上游同步
 
+**策略（2026-11-04 起）：不再整体合并，只 cherry-pick 共用核心。**
+上游 0.12.4 之后的主线是 graft + bge-m3 语义层（warm worker、embed-index、
+LongMemEval、people.db），本机 sqlite 后端用不上；两边又都在改 `skipPath` /
+audit / extract 这几块，整体合并每次都是手工冲突。值得拿的只有共用核心的正确性
+和性能修复：reconciler、journal、reconcile、extract、lock、hints、kb-health。
+
+节奏：一两个月看一次，或遇到核心 bug 时看。
+
 ```bash
-./scripts/sync-upstream.sh            # 只读：落后多少、哪些本地补丁会被波及
-./scripts/sync-upstream.sh --prepare  # 快进 main，拉 sync/ 分支并合入
+./scripts/sync-upstream.sh   # 只读；末尾列出「改了共用核心、尚未挑过」的上游提交
+git checkout -b sync/upstream-<sha> develop
+git cherry-pick -x <sha>     # 逐个挑；-x 留下来源，脚本靠它把挑过的从候选里去掉
 ```
+
+评估过、决定不挑的提交写进脚本里 `PICKED+=` 那一行，下次就不会再列出来。
+`--prepare`（整体合并）留着，只在打算重新整体跟上游时用。
+
+2026-11-04 挑入 8 个（`develop` 上 `20c7347..ac6f334`）：凭据文件排除 + doctor
+报告、`/var/folders`·`/etc`·`/Applications` 等不入索引并撤销已入行
+（`evictExcluded`，重启 daemon 时执行）、大文件流式 hash、audit/journal 性能、
+doctor 漂移判定。手工适配点：`skipPath` 两边规则合并；`extract.mjs` 里上游的
+`factSource` 本地没有，换成 `promptsDir()`；`SECRET_DENY` 放行
+`.env.example` 等模板（与上游 `isCredentialPath` 一致）。新增 3 个红的测试
+（`query-concurrency` 两条、`index-composition` 的 `status()`）需要语义层 venv
+里的 `sqlite_vec`，与本机后端无关。
+**那次是在现役目录里直接切分支做的，违反了下面的 worktree 约定**，侥幸没出事；
+下次在 `$TMPDIR` 下建 worktree 挑。
 
 `--prepare` 在 `$TMPDIR/heimdall-sync` 建 worktree 做合并（本目录是 MCP / daemon 的现役
 代码，不能在这里切分支、留冲突标记；也不能放在 `~/AI`、`~/Code` 这些监听根下，否则会被整份索引）。按脚本末尾打印的清单在 worktree 里逐条验证，

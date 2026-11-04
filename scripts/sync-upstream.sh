@@ -48,9 +48,23 @@ while read -r f; do
 done <<< "$MINE"
 echo "  共 $CLASH 处需人工确认"
 
+# 只值得 cherry-pick 的：改了两边共用核心的提交（语义层/graft 本机不用）。
+# merge-base 不会因 cherry-pick 前移，所以用 -x 留下的 "cherry picked from" 去掉已挑过的。
+CORE=(bin/heimdall-reconciler.mjs bin/lib/journal.mjs bin/lib/reconcile.mjs
+      bin/lib/extract.mjs bin/lib/lock.mjs bin/lib/hints.mjs bin/kb-health.sh)
+PICKED=$(git log develop --format=%b | awk '/cherry picked from commit/{print $NF}' | tr -d ')')
+# 评估过、决定不挑的（2026-11-04）：测试隔离依赖未挑的 setup 改动；Pi session 事实抽取；--kind/journal v4
+PICKED+=$'\n'"$(printf '%s\n' 7831c7d208c259f6c07d2d6c66bd14a2c7caa924 53a02059fa455415432579570e1c2cf9499f3a6c 67c1e66344baeaa8e4d6024314afb63bf342a858 )"
+echo
+echo "── 改了共用核心、尚未挑过的上游提交（候选 cherry-pick）──"
+git log --format='%H %ad %s' --date=short --no-merges "$BASE"..upstream/main -- "${CORE[@]}" |
+  while read -r sha rest; do
+    grep -qx "$sha" <<< "$PICKED" || echo "  ${sha:0:7} $rest"
+  done
+
 if [ "$MODE" != "--prepare" ]; then
   echo
-  echo "下一步：$0 --prepare"
+  echo "按 develop.md「跟上游同步」：逐个 git cherry-pick -x <sha>；--prepare（整体合并）一般不用"
   exit 0
 fi
 
