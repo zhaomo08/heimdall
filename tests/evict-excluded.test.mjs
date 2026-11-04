@@ -51,7 +51,7 @@ test("reconcilePath retracts a path that policy now excludes", () => {
       // `kind: "code"` deliberately: retracting a `fact` writes fact_history rows
       // (a fact is a belief, so its retraction is a belief change). This test is
       // about the path lifecycle, so keep the fixture free of fact bookkeeping.
-      nodes: [{ id: "n1", kind: "code", title: "t", body: "b", keywords: [] }],
+      nodes: [{ node_id: "n1", kind: "code", title: "t", body: "b", keywords: [] }],
       edges: [], pending: [],
     });
     assert.equal(s.journal.getPath(p).state, "present", "precondition: row is present");

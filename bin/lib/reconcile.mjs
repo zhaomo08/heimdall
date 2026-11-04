@@ -22,7 +22,7 @@ const FILE_DENY = /\/(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock
 const CHURN_DENY = /\.(lock|db|sqlite3?|log)(-wal|-shm|-journal)?$/i;
 // 凭证文件绝不入索引。索引库存的是明文全文，一旦收进来，任何一次 kb_search
 // 都可能把 API key 直接打到 agent 的上下文里。
-const SECRET_DENY = /\/(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|\.htpasswd|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.*\.(pem|key|p12|pfx|jks|keystore|ppk)|.*(secret|credential)s?\.(json|ya?ml|toml|txt)|service-account.*\.json)$/i;
+const SECRET_DENY = /\/(\.env(?!.*\.(example|sample|template|dist|defaults)$)(\..*)?|\.netrc|\.npmrc|\.pypirc|\.htpasswd|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.*\.(pem|key|p12|pfx|jks|keystore|ppk)|.*(secret|credential)s?\.(json|ya?ml|toml|txt)|service-account.*\.json)$/i;
 // 三方 clone（教程/示例仓库）会用几十种语言的 README 淹没结果。
 // ponytail: 用 config.exclude 前缀列表手工排除。真要自动化就读 .gitignore，
 //   但那要处理嵌套和否定规则，先看这个够不够。
