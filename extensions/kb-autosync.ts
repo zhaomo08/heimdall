@@ -37,7 +37,7 @@ export const skip = (p: string): boolean => {
 	if (!p.startsWith("/")) return true;
 	if (p.startsWith("/tmp/") || p.startsWith("/private/tmp/")) return true;
 	if (p.startsWith(`${HOME}/.`) || p.startsWith(`${HOME}/Library/`)) return true;
-	return /\/(node_modules|\.git|__pycache__|\.venv|venv|dist|build|DerivedData|Pods|\.build)\//.test(p);
+	return /\/(node_modules|\.git|__pycache__|\.venv|venv|dist|build|DerivedData|Pods|\.build|\.ruff_cache|\.pytest_cache|\.mypy_cache|appendonlydir)\//.test(p);
 };
 
 /**

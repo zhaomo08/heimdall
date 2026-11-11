@@ -13,7 +13,7 @@ import { desiredState, runBridge } from "./extract.mjs";
 import { depthFor, loadConfig, rank } from "./depth.mjs";
 import { renderNode } from "./sink.mjs";
 
-const DIR_DENY = /\/(node_modules|\.git|__pycache__|\.venv|venv|dist|build|out|target|coverage|DerivedData|Pods|\.build|\.next|\.nuxt|\.turbo|\.gradle|\.idea|\.vscode|site-packages|vendor|third_party|migrations)\//;
+const DIR_DENY = /\/(node_modules|\.git|__pycache__|\.venv|venv|dist|build|out|target|coverage|DerivedData|Pods|\.build|\.next|\.nuxt|\.turbo|\.gradle|\.idea|\.vscode|site-packages|vendor|third_party|migrations|\.ruff_cache|\.pytest_cache|\.mypy_cache|appendonlydir)\//;
 // 索引噪音不是"少几条结果"，是排名被稀释到工具没法用。锁文件、IDE 配置、
 // 构建产物没有"我以前解决过吗"的价值。
 const FILE_DENY = /\/(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Cargo\.lock|go\.sum|composer\.lock|\.DS_Store)$/;

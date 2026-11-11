@@ -141,7 +141,10 @@ heimdall doctor                   # 应输出 HEALTHY
     "~/AI/rag-project01-framework",
     "~/AI/Code/llm-course-basic",
     "~/AI/Code/LangChain-Tutorials",
-    "~/AI/heimdall/vendor"
+    "~/AI/heimdall/vendor",
+    "~/AI/heimdall/eval",
+    "~/AI/DeepTutor/data",
+    "~/AI/shortreel/deploy/projects"
   ]
 }
 ```
@@ -154,10 +157,14 @@ heimdall doctor                   # 应输出 HEALTHY
   `symbol` 和 `graph` 都需要 tree-sitter，没装则自动降级到 `file`，
   `heimdall doctor` 会说明原因，而不是安装失败。
 - **`exclude`** — 前缀列表（本地新增）。用来排除 clone 来的三方仓库：
-  教程类仓库动辄几十种语言的 README，会把检索结果淹没。
+  教程类仓库动辄几十种语言的 README，会把检索结果淹没。**应用的运行时数据目录也要放进来**：
+  2026-11-11 发现 `DeepTutor/data` 占了 journal 61% 的行（7 万多条用户 workspace 文件），
+  `shortreel/deploy/projects` 的运行时 json 把 ArcReel 源码挤下第一名。
+  新增 exclude 后**不用重建**：`launchctl kickstart -k gui/$(id -u)/com.heimdall.reconciler`，
+  daemon 启动时 `evictExcluded` 会把命中的旧行撤出（日志里有 `exclude: forgot N`）。
 
 **自动排除，不需要手写**：`node_modules` / `.git` / `.venv` / `dist` / `build` /
-`target` / `.idea` / `coverage` / `site-packages` 等目录，各类 lock 文件，
+`target` / `.idea` / `coverage` / `site-packages` / `.ruff_cache` / `.pytest_cache` / `.mypy_cache` / `appendonlydir` 等目录，各类 lock 文件，
 以及**全部凭证文件**（`.env*` / `*.pem` / `*.key` / `id_rsa` / `secrets.*` …）。
 
 > ⚠️ 凭证排除是硬要求，不要放宽。索引库存的是**明文全文**，
@@ -306,6 +313,17 @@ node scripts/eval-search.mjs -v   # hit@1/3/10、MRR，按 exact / concept 分�
 检索代码没变，掉的原因在索引内容：`ArcReel project.json …` 的 top1 是
 `shortreel/deploy/projects/` 下的运行时数据，挤掉了源码。
 
+2026-11-11 加了 `bilingual` 组：同 9 条 concept 查询补上通用英文词（不含需要事先知道的
+标识符），衡量 CLAUDE.md / heimdall-recall 里「中英文一起写」这条规则的效果：
+
+| 分组 | hit@1 | hit@3 | hit@10 | MRR |
+|---|---|---|---|---|
+| concept (9) | 56% | 56% | 56% | 0.556 |
+| bilingual (9) | 56% | 67% | **100%** | 0.658 |
+
+补英文词后答案全部进前 10，但排序不够靠前，下一步是排序里加路径先验
+（`data/`、`tests/`、`*.json` 降权）。
+
 `verify` 输出里的 `pending` 是**未解析的跨文件边**（比如 import 了三方库，
 目标符号不在索引内），不是待办队列，数字大属正常。`queued` 才是待处理的
 hint 队列，长期非 0 才说明 daemon 没在消费。
@@ -326,7 +344,8 @@ launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
 
 ### 磁盘占用
 
-当前：约 24500 个节点、49458 条边，`journal.db` ~71M、`graft.db` ~56M，加 WAL 约 150M。
+2026-11-11（清理 + VACUUM 后）：约 108k 个节点、16 万条边，`journal.db` 139M、`graft.db` 295M。
+（2026-08 初建时约 24500 节点 / 71M / 56M，之后 roots 内新增项目和 graph 级边带来的增长。）
 
 > 首次 `--scan` 后 `graft stats` 会显示约 33000 个节点，随后被定期审计收敛到
 > 约 24500 —— 这是自愈在清理首扫的冗余投影，不是掉数据。判断标准是
@@ -360,6 +379,8 @@ audit / extract 这几块，整体合并每次都是手工冲突。值得拿的�
 和性能修复：reconciler、journal、reconcile、extract、lock、hints、kb-health。
 
 节奏：一两个月看一次，或遇到核心 bug 时看。
+上游代码之外的新技术（hook/MCP 新能力、node:sqlite、tree-sitter、embedding）用
+`heimdall-upstream-monitor` skill 一起查，它带检查清单、判断标准和跟进记录。
 
 ```bash
 ./scripts/sync-upstream.sh   # 只读；末尾列出「改了共用核心、尚未挑过」的上游提交

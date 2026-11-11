@@ -1,5 +1,5 @@
 {
-  "_doc": "检索评测集。query 取自真实会话（Claude/Codex 实际搜过的词），expect 是正则，前 K 条结果里任一 title 命中即算对。答案已在磁盘上 grep 核实（2026-09-30）。tag: exact=带专有名词/标识符；concept=纯中文概念词查英文代码（纯词法的弱项）。",
+  "_doc": "检索评测集。query 取自真实会话（Claude/Codex 实际搜过的词），expect 是正则，前 K 条结果里任一 title 命中即算对。答案已在磁盘上 grep 核实（2026-09-30）。tag: exact=带专有名词/标识符；concept=纯中文概念词查英文代码（纯词法的弱项）。 bilingual=同一批 concept 查询补上通用英文词（不含需要事先知道的标识符），衡量「中英文一起写」规则的效果（2026-11-11 加）。",
   "queries": [
     { "q": "faster-whisper 语音转写 音频 生成 SRT 字幕", "expect": "autoclip_mvp/src/utils/transcriber\\.py", "tag": "exact" },
     { "q": "deepseek base_url api.deepseek.com model deepseek-v4", "expect": "shortreel/lib/(agent/agent_provider_catalog|config/registry)\\.py|novle_auto/app/model_providers\\.py", "tag": "exact" },
@@ -22,6 +22,15 @@
     { "q": "单写者 锁 进程存活 残留锁回收", "expect": "heimdall/bin/lib/lock\\.mjs", "tag": "concept" },
     { "q": "中文 分词 全文检索", "expect": "heimdall/bin/lib/kb-store\\.mjs", "tag": "concept" },
     { "q": "凭证文件 不入索引", "expect": "heimdall/bin/lib/reconcile\\.mjs", "tag": "concept" },
-    { "q": "上游同步 冲突 合并分支", "expect": "heimdall/scripts/sync-upstream\\.sh", "tag": "concept" }
+    { "q": "上游同步 冲突 合并分支", "expect": "heimdall/scripts/sync-upstream\\.sh", "tag": "concept" },
+    { "q": "redis 连接池 connection pool", "expect": "llmops/api/internal/extension/redis_extension\\.py", "tag": "bilingual" },
+    { "q": "cloudflare tunnel 配置 cloudflared config", "expect": "meeeting/MAC_PRO_RUNBOOK\\.md", "tag": "bilingual" },
+    { "q": "日志轮转 log rotate", "expect": "heimdall/scripts/rotate-log\\.sh|shortreel/lib/infra/logging_config\\.py", "tag": "bilingual" },
+    { "q": "语音识别 转文字 speech recognition transcribe whisper", "expect": "autoclip_mvp/src/utils/transcriber\\.py", "tag": "bilingual" },
+    { "q": "视频没有字幕 自动生成 subtitle srt transcribe", "expect": "autoclip_mvp/src/utils/transcriber\\.py", "tag": "bilingual" },
+    { "q": "单写者 锁 进程存活 残留锁回收 single writer lock stale pid", "expect": "heimdall/bin/lib/lock\\.mjs", "tag": "bilingual" },
+    { "q": "中文 分词 全文检索 chinese tokenizer full-text search", "expect": "heimdall/bin/lib/kb-store\\.mjs", "tag": "bilingual" },
+    { "q": "凭证文件 不入索引 credential secret exclude index", "expect": "heimdall/bin/lib/reconcile\\.mjs", "tag": "bilingual" },
+    { "q": "上游同步 冲突 合并分支 upstream sync merge", "expect": "heimdall/scripts/sync-upstream\\.sh", "tag": "bilingual" }
   ]
 }

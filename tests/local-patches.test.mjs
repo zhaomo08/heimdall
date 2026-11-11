@@ -25,7 +25,8 @@ test("正常源码不受凭证规则误伤", () => {
 });
 
 test("构建产物与锁文件被挡掉", () => {
-  for (const f of [".idea/x.iml", "target/A.class", "package-lock.json", ".next/build.js", "coverage/lcov.info"])
+  for (const f of [".idea/x.iml", "target/A.class", "package-lock.json", ".next/build.js", "coverage/lcov.info",
+                   ".ruff_cache/0.5/123", ".pytest_cache/v/x", ".mypy_cache/3.12/a.json", "redis/appendonlydir/a.aof"])
     assert.equal(skipPath(`${HOME}/w/${f}`, HOME), true, f);
 });
 
