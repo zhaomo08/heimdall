@@ -78,12 +78,33 @@ export function openStore(file = dbPath()) {
       const N = stmt.count.get().c || 1;
       const idf = new Map(toks.map((t) => [t, Math.log((N + 1) / ((stmt.df.get(`"${t}"`)?.c ?? 0) + 1))]));
       const total = [...idf.values()].reduce((a, b) => a + b, 0) || 1;
-      return stmt.find.all(toks.map((t) => `"${t}"`).join(" OR "), Math.max(limit * 6, 60))
+        // 列权重（上游 0fbacd1 思想在词法后端的落地）：token 命中路径（title=全路径）
+      // 算身份信号，满分；只命中正文（ftstext=路径+语言+全文内容）算上下文，打折。
+      // 路径里出现的标识符比正文里一次提及更说明"这就是它"。CJK 概念词从不在英文
+      // 路径里，所以这条只对带英文标识符的查询起作用——用 KB_W_CONTENT=1 可关掉做 A/B。
+      // 默认关（=1）：CJK 概念词从不在英文路径里，列权重对 concept 切片是负收益（"cloudflare
+      // tunnel 配置" gold 由 rank1 降到 2：带 tunnel 的路径吃满身份权重，压过 RUNBOOK 的正文命中）。
+      // exact/bilingual 切片受益（英文标识符在路径里）。要换取更大整体收益时设 KB_W_CONTENT=0.4。
+      const W_CONTENT = Number(process.env.KB_W_CONTENT ?? 1);
+      // 默认开（=0.3）：测试/规格产物降权。实现文件才是"以前写过没"的答案，测试只是佐证。
+      // 命中 tests/__tests__/spec/specs 目录或 *.test.*/*.spec.* 文件名时给软惩罚（保留命中、
+      // 不硬删，唯一命中时仍能出）。31 条 gold 无一是测试文件，故安全；.md 不在此列——有 gold
+      // 是 README/RUNBOOK/调研。冻结快照实测：全切片不退步，exact hit@1 +8、bilingual hit@3 +22。
+      const ARTIFACT = Number(process.env.KB_ARTIFACT_PENALTY ?? 0.3);
+    return stmt.find.all(toks.map((t) => `"${t}"`).join(" OR "), Math.max(limit * 6, 60))
         .map((r) => {
-          const hay = `${r.title} ${r.body} ${r.ftstext || ""}`.toLowerCase();
-          const cov = toks.filter((t) => hay.includes(t)).reduce((a, t) => a + idf.get(t), 0) / total;
+          const pathL = r.title.toLowerCase();
+          const contentL = `${r.body} ${r.ftstext || ""}`.toLowerCase();
+          const cov = toks.reduce((a, t) => {
+            if (pathL.includes(t)) return a + idf.get(t);
+            if (contentL.includes(t)) return a + idf.get(t) * W_CONTENT;
+            return a;
+          }, 0) / total;
+          const art = ARTIFACT < 1 &&
+            (/(^|\/)(tests|__tests__|spec|specs)(\/|$)/.test(r.title) || /\.(test|spec)\./.test(r.title))
+            ? ARTIFACT : 1;
           delete r.ftstext;
-          return { ...r, keywords: JSON.parse(r.keywords || "[]"), score: r.score * cov * cov };
+          return { ...r, keywords: JSON.parse(r.keywords || "[]"), score: r.score * cov * cov * art };
         })
         .sort((a, b) => b.score - a.score)
         .slice(0, limit);
