@@ -321,8 +321,22 @@ node scripts/eval-search.mjs -v   # hit@1/3/10、MRR，按 exact / concept 分�
 | concept (9) | 56% | 56% | 56% | 0.556 |
 | bilingual (9) | 56% | 67% | **100%** | 0.658 |
 
-补英文词后答案全部进前 10，但排序不够靠前，下一步是排序里加路径先验
-（`data/`、`tests/`、`*.json` 降权）。
+补英文词后答案全部进前 10，但排序不够靠前。
+
+2026-11-15（`fc7b96a`）：`search()` 加了测试/规格产物降权（命中 `tests/`/`__tests__`/
+`spec/`/`specs` 或 `*.test.*`/`*.spec.*` 文件名 ×0.3，env `KB_ARTIFACT_PENALTY` 可关）
+和列权重（路径命中满分、正文打折，默认关，env `KB_W_CONTENT=0.4` 开）。冻结
+`~/.graft` 快照做确定性 A/B（避免 daemon 漂移），全切片不退步：
+
+| 分组 | hit@3 | hit@10 | MRR |
+|---|---|---|---|
+| exact (13) | 92% | 100% | 0.772 |
+| concept (9) | 56% | 56% | 0.556 |
+| bilingual (9) | 89% | 100% | 0.696 |
+
+下一步：`data/`、`*.json` 降权（`tests/`/`spec/` 已落地）；概念召回的语义腿
+（纯中文概念词查英文代码是召回失败——bigram 一个都不匹配，词法到顶，只有双语
+扩展或接 memmy 向量检索 + RRF 能动 concept 切片）。
 
 `verify` 输出里的 `pending` 是**未解析的跨文件边**（比如 import 了三方库，
 目标符号不在索引内），不是待办队列，数字大属正常。`queued` 才是待处理的
