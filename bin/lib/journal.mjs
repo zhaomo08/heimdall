@@ -437,6 +437,13 @@ export class Journal {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const n of o.nodes) {
+        // 不依赖不同 Node 版本对 undefined 绑定值的处理，明确拒绝缺失主键。
+        if (n.node_id == null) {
+          throw new TypeError(
+            `journal.commit: node is missing node_id (got ${JSON.stringify(n)}); ` +
+            "the documented shape is {node_id, kind, symbol?, line?}",
+          );
+        }
         insNode.run(
           n.node_id, o.path, n.kind, n.symbol ?? null,
           n.line ?? null, n.label ?? null, n.sink_id ?? null,

@@ -405,6 +405,8 @@ git cherry-pick -x <sha>     # 逐个挑；-x 留下来源，脚本靠它把挑�
 评估过、决定不挑的提交写进脚本里 `PICKED+=` 那一行，下次就不会再列出来。
 `--prepare`（整体合并）留着，只在打算重新整体跟上游时用。
 
+2026-12-04：从上游 `7831c7d` 仅手工移植两处防御检查：journal 拒绝缺失或 null 的 `node_id`（事务回滚保留原节点及事实历史）；daemon 在接触配置、锁和数据库前拒绝未知参数，返回 2。未整包合并，保留本地事实历史、性能、启动审计与排除规则。新增 `tests/defensive-validation.test.mjs`，覆盖参数拒绝、事务回滚及隔离 SQLite CLI 写入回读。检索评测前后各组一致（hit@3：exact 92%、concept 56%、bilingual 89%）。 全量测试修改前 470 过 / 4 失败，修改后 473 过 / 同样 4 失败（上游语义层缺少 sqlite_vec）；本次无新增失败。reconciler 已重载，日志确认启动审计和正常 reconcile。
+
 2026-11-04 挑入 8 个（`develop` 上 `20c7347..ac6f334`）：凭据文件排除 + doctor
 报告、`/var/folders`·`/etc`·`/Applications` 等不入索引并撤销已入行
 （`evictExcluded`，重启 daemon 时执行）、大文件流式 hash、audit/journal 性能、
