@@ -101,7 +101,7 @@ export function openStore(file = dbPath()) {
             return a;
           }, 0) / total;
           const art = ARTIFACT < 1 &&
-            (/(^|\/)(tests|__tests__|spec|specs)(\/|$)/.test(r.title) || /\.(test|spec)\./.test(r.title))
+            (/(^|\/)(tests|__tests__|spec|specs|data)(\/|$)/.test(r.title) || /\.(test|spec)\./.test(r.title) || /\.json$/i.test(r.title))
             ? ARTIFACT : 1;
           delete r.ftstext;
           return { ...r, keywords: JSON.parse(r.keywords || "[]"), score: r.score * cov * cov * art };

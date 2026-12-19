@@ -11,7 +11,7 @@
 
 | | |
 |---|---|
-| 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT，整体合并到 0.12.4；之后只 cherry-pick 共用核心，最近一次 2026-11-04 到 `0bce859`） |
+| 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT，整体合并到 0.12.4；之后只 cherry-pick 共用核心，最近一次 2026-11-04 到 `0bce859`；**2026-12-16 实测原仓库及账号已 404，现以 `zhaomo08/heimdall` 独立维护**） |
 | 我们的 fork | <https://github.com/zhaomo08/heimdall>（remote `origin`，只推这里，不向上游提 PR；上游更新走 sync 分支或 cherry-pick） |
 | 上游后端 | `@nanonets/graft`（npm，每仓库一张图）+ bge-m3 语义层（**本部署未使用**） |
 | 本地路径 | `/Users/mesay/AI/heimdall` |
@@ -144,7 +144,8 @@ heimdall doctor                   # 应输出 HEALTHY
     "~/AI/heimdall/vendor",
     "~/AI/heimdall/eval",
     "~/AI/DeepTutor/data",
-    "~/AI/shortreel/deploy/projects"
+    "~/AI/shortreel/deploy/projects",
+    "~/AI/wechat-daily-desk/logs"
   ]
 }
 ```
