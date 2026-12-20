@@ -3,7 +3,7 @@
 跨仓库的持久记忆层：一次 `heimdall search` 替代十几条 `grep` / `find` / `ls`，
 回答「我以前是不是解决过类似的问题」。
 
-本文档描述**本机这套实际在跑的部署**，不是上游 README 的翻译。
+本文档描述**本机这套实际在跑的部署**，公开概览与通用安装说明见 [README.md](README.md)。
 
 ---
 
@@ -94,8 +94,8 @@ flowchart TB
 
 ```bash
 # 1) 取代码
-git clone https://github.com/ArihantDeva/heimdall ~/AI/heimdall
-cd ~/AI/heimdall && git checkout local-sqlite-backend
+git clone --branch develop https://github.com/zhaomo08/heimdall.git ~/AI/heimdall
+cd ~/AI/heimdall
 
 # 2) 上 PATH（graft-lite 必须叫 graft，上游按这个名字找后端）
 mkdir -p ~/.local/bin
@@ -394,8 +394,9 @@ audit / extract 这几块，整体合并每次都是手工冲突。值得拿的�
 和性能修复：reconciler、journal、reconcile、extract、lock、hints、kb-health。
 
 节奏：一两个月看一次，或遇到核心 bug 时看。
-上游代码之外的新技术（hook/MCP 新能力、node:sqlite、tree-sitter、embedding）用
-`heimdall-upstream-monitor` skill 一起查，它带检查清单、判断标准和跟进记录。
+2026-12-20：原上游仓库及作者账号仍返回 404，已删除上游跟进技能及其定时任务。
+目前独立维护；以下命令仅保留为历史同步流程，上游不可访问时无法执行比对。
+后续检索优化按实际需求评估，以测试和检索评测验证收益。
 
 ```bash
 ./scripts/sync-upstream.sh   # 只读；末尾列出「改了共用核心、尚未挑过」的上游提交
