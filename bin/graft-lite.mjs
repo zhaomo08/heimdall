@@ -31,7 +31,7 @@ switch (cmd) {
     out({ status: 0, result: store.get(positional[0]) ?? {} });
     break;
   case "retrieve":
-    out({ status: 0, result: { results: store.search(positional[0], Number(flag("--top-k", 12))) } });
+    out({ status: 0, result: { results: store.search(positional[0], Number(flag("--top-k", 12)), flag("--scope", "")) } });
     break;
   case "explore": {
     // 图游走的轻量替代：拿 top 命中的 keywords 再召回一轮，作为"相关的既往工作"。

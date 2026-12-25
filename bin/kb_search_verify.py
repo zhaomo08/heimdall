@@ -163,30 +163,34 @@ def handle_stale(id_hex, title, path, body):
         return "STALE", path
 
 
-def content_score(path, query_tokens):
+def content_evidence(path, query_tokens):
     """Lexical coverage of query tokens against the anchored file's content.
     None = cannot read (binary/missing/oversized) -> fall back to path+body
     verdict only. Caps read at 256KB."""
     if not path or not query_tokens:
-        return None
+        return None, None
     try:
         if os.path.getsize(path) > 262144:
-            return None
+            return None, None
         with open(path, "rb") as f:
             raw = f.read(262144)
         if b"\x00" in raw[:1024]:
-            return None
-        text = raw.decode("utf-8", errors="replace").lower()
-        return sum(1 for t in query_tokens if t in text) / len(query_tokens)
+            return None, None
+        text = raw.decode("utf-8", errors="replace")
+        snippet = next((line.strip()[:160] for line in text.splitlines() if any(t in line.lower() for t in query_tokens)), None)
+        text = text.lower()
+        return sum(1 for t in query_tokens if t in text) / len(query_tokens), snippet
     except OSError:
-        return None
+        return None, None
 
 
 def main():
     try:
-        r_ = json.loads(sys.argv[1]).get("result") or {}
+        r_ = (json.load(sys.stdin) if sys.argv[1] == "-" else json.loads(sys.argv[1])).get("result") or {}
         res = r_.get("results") or r_.get("nodes") or []
     except Exception:
+        if sys.argv[1] == "-":
+            raise
         res = []
     label = sys.argv[2]
     scope = sys.argv[3]
@@ -195,6 +199,7 @@ def main():
     except ValueError:
         N = 6
     query = sys.argv[5] if len(sys.argv) > 5 else ""
+    json_output = sys.argv[6:7] == ["json"]
     qt = toks(query)
 
     if scope:
@@ -207,7 +212,7 @@ def main():
         top = max(abs(r.get("score", 0)) for r in res)
         res = [r for r in res if abs(r.get("score", 0)) >= top * 0.3]
     if N == 0 or not res:
-        print("  (no %s)" % label)
+        print(json.dumps({"results": []}) if json_output else "  (no %s)" % label)
         return
 
     rows = []
@@ -225,17 +230,18 @@ def main():
             paths = [r["id_hex"][len("selftest:"):].rsplit(":", 1)[0]]
         alive = [p for p in paths if os.path.exists(p)]
         path = alive[0] if alive else (paths[0] if paths else "")
+        snippet = None
         if alive:
-            cs = content_score(path, qt)
+            cs, snippet = content_evidence(path, qt)
             eff = cs if cs is not None else cov
             # 0.5 threshold: heuristic, uncalibrated — half the query tokens must
             # appear in file content. Tune only with a labeled hit set.
-            verdict = "STRONG" if eff >= 0.5 else "WEAK"
+            verdict = "STRONG" if cs is not None and eff >= 0.5 else "WEAK"
         elif paths:
             verdict = "STALE"
         else:
             verdict = "NOPATH"
-        if verdict == "STALE" and r.get("id_hex"):
+        if verdict == "STALE" and r.get("id_hex") and len(sys.argv) < 7:
             # Deterministic self-heal: rehome if the file moved, else log + delete.
             verdict, path = handle_stale(r["id_hex"], title, path, body)
         vrank = {"STRONG": 0, "REBUILT": 0, "WEAK": 1, "STALE": 2, "REMOVED": 2, "NOPATH": 3}[verdict]
@@ -243,7 +249,7 @@ def main():
         # similarity; cov/verdict is a trust label, not a relevance ranking). Verdict
         # only breaks ties. This keeps the true STRONG hit on top instead of burying
         # it under a junk node whose tokens happen to lexically overlap.
-        rows.append((-(r.get("score") or 0), vrank, verdict, cov, path, title, cs if alive else None))
+        rows.append((-(r.get("score") or 0), vrank, verdict, cov, path, title, cs if alive else None, snippet))
 
     # dedupe by path — prefer the non-auto-sync ("edited") node for the same path
     seen = {}
@@ -258,8 +264,15 @@ def main():
     # 每条一行：判定 + 一个分数 + 路径 [+ 符号名]。分数优先用正文覆盖率
     # （cov 只看标题摘要，对 file 节点恒 0，并排显示只会误导）；文件节点的
     # 标题就是路径，不再重复打印。
+    if json_output:
+        results = []
+        for _, _, verdict, cov, path, title, cs, snippet in rows:
+            results.append(dict(path=path or None, title=title, verdict=verdict,
+                                snippet=snippet, contentCoverage=cs, metadataCoverage=cov))
+        print(json.dumps({"results": results}, ensure_ascii=False))
+        return
     print("  [%s]  STRONG=正文已核实可直接用  WEAK=未核实先看  NOPATH=手工笔记" % label)
-    for i, (vrank, nsc, verdict, cov, path, title, cs) in enumerate(rows):
+    for i, (vrank, nsc, verdict, cov, path, title, cs, snippet) in enumerate(rows):
         pct = int((cs if cs is not None else cov) * 100)
         name = title
         if path:

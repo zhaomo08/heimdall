@@ -20,11 +20,13 @@ const TOOLS = [
 		name: "kb_search",
 		description:
 			"Heimdall memory search: ranked, verified hits across ALL repos on this machine " +
-			"(lexical code graph + semantic embeddings). Use BEFORE any implementation/fix/research " +
+			"(SQLite FTS5 on the local backend). Use BEFORE any implementation/fix/research " +
 			"and INSTEAD of ls/grep/find chains. Hits carry trust verdicts (STRONG/WEAK) verified against disk.",
 		inputSchema: {
 			type: "object",
 			properties: {
+				scope: { type: "string", description: "Limit SQLite results to matching paths" },
+				json: { type: "boolean", description: "Return SQLite verdicts and coverage as JSON text" },
 				query: { type: "string", description: "What to look for in machine memory" },
 				n: { type: "number", description: "Max results (default 6)" },
 			},
@@ -32,7 +34,7 @@ const TOOLS = [
 		},
 		run: (a) => {
 			if (typeof a.query !== "string" || !a.query.trim()) return Promise.resolve({ code: 1, text: "ERROR: query is required and must be a non-empty string" });
-			return cli(["search", String(a.query), "-n", String(Math.max(1, Math.min(50, Number(a.n) || 6)))]);
+			return cli(["search", String(a.query), "-n", String(Math.max(1, Math.min(50, Number(a.n) || 6))), ...(a.scope ? ["--scope", String(a.scope)] : []), ...(a.json ? ["--json"] : [])]);
 		},
 	},
 	{
@@ -74,10 +76,11 @@ function cli(args, { timeoutMs = 120_000 } = {}) {
 		let out = "";
 		const timer = setTimeout(() => child.kill(), timeoutMs);
 		child.stdout.on("data", (d) => { out += d; });
-		child.stderr.on("data", () => {});
+		let diagnostics = "";
+		child.stderr.on("data", d => { diagnostics = (diagnostics + d).slice(-2048); });
 		child.on("close", (code) => {
 			clearTimeout(timer);
-			resolve({ code: code ?? 1, text: out.trim() || "(no output)" });
+			resolve({ code: code ?? 1, text: out.trim() || diagnostics.trim() || "(no output)" });
 		});
 		child.on("error", (err) => {
 			clearTimeout(timer);

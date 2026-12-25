@@ -1,5 +1,6 @@
 // kb-store.mjs — 本地知识库存储层：node:sqlite + FTS5。
 // graft-lite CLI 和 SqliteSink 共用这一份，进程内调用不走 IPC。
+import { expandQuery } from "./query-expansion.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -45,31 +46,45 @@ export function openStore(file = dbPath()) {
     df: db.prepare("SELECT COUNT(*) c FROM fts WHERE fts MATCH ?"),
     find: db.prepare(`SELECT n.id AS id_hex, n.title, n.body, n.keywords, fts.body AS ftstext, -bm25(fts) AS score
                       FROM fts JOIN nodes n ON n.rowid = fts.rowid
-                      WHERE fts MATCH ? ORDER BY score DESC LIMIT ?`),
+                      WHERE fts MATCH ? AND (? = '' OR instr(lower(n.title), lower(?)) > 0) ORDER BY score DESC LIMIT ?`),
   };
   return {
     db,
     // text 只进 FTS 不进 nodes 表：检索要全文，结果展示要短 body。
     insert({ title = "", body = "", keywords = [], text = "" }) {
       const id = randomUUID().replace(/-/g, ""); // 32 位 hex，满足调用方 /[0-9a-f]{16,}/ 解析
-      stmt.ins.run(id, title, body, JSON.stringify(keywords), Date.now());
-      stmt.insFts.run(stmt.rowid.get(id).rowid, cjk(title),
-        cjk(text ? `${body}\n${text}` : body), cjk(keywords.join(" ")));
+      db.exec("SAVEPOINT node_write");
+      try {
+        stmt.ins.run(id, title, body, JSON.stringify(keywords), Date.now());
+        stmt.insFts.run(stmt.rowid.get(id).rowid, cjk(title),
+          cjk(text ? `${body}\n${text}` : body), cjk(keywords.join(" ")));
+        db.exec("RELEASE node_write");
+      } catch (err) {
+        db.exec("ROLLBACK TO node_write; RELEASE node_write");
+        throw err;
+      }
       return id;
     },
     remove(id) {
       const row = id && stmt.rowid.get(id);
       if (!row) return false; // 已不存在也算成功：期望状态是"不在"
-      stmt.delFts.run(row.rowid);
-      stmt.del.run(id);
+      db.exec("SAVEPOINT node_write");
+      try {
+        stmt.delFts.run(row.rowid);
+        stmt.del.run(id);
+        db.exec("RELEASE node_write");
+      } catch (err) {
+        db.exec("ROLLBACK TO node_write; RELEASE node_write");
+        throw err;
+      }
       return true;
     },
     get(id) {
       const r = stmt.get.get(id);
       return r ? { ...r, keywords: JSON.parse(r.keywords || "[]") } : null;
     },
-    search(q, limit = 12) {
-      const toks = queryTokens(q);
+    search(q, limit = 12, scope = "") {
+      const toks = queryTokens(expandQuery(q));
       if (!toks.length) return [];
       // BM25 偏爱短文档：只命中「配置」一个词的短节点会压过同时命中
       // 「cloudflare」「tunnel」的正解。所以按查询词覆盖率重新加权。
@@ -91,7 +106,7 @@ export function openStore(file = dbPath()) {
       // 不硬删，唯一命中时仍能出）。31 条 gold 无一是测试文件，故安全；.md 不在此列——有 gold
       // 是 README/RUNBOOK/调研。冻结快照实测：全切片不退步，exact hit@1 +8、bilingual hit@3 +22。
       const ARTIFACT = Number(process.env.KB_ARTIFACT_PENALTY ?? 0.3);
-    return stmt.find.all(toks.map((t) => `"${t}"`).join(" OR "), Math.max(limit * 6, 60))
+      return stmt.find.all(toks.map((t) => `"${t}"`).join(" OR "), scope, scope, Math.max(limit * 6, 60))
         .map((r) => {
           const pathL = r.title.toLowerCase();
           const contentL = `${r.body} ${r.ftstext || ""}`.toLowerCase();

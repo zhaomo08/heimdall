@@ -28,7 +28,10 @@ try:
 except ImportError:
     sys.exit("pip install sqlite-vec into ~/.heimdall/venv first")
 
-from sentence_transformers import SentenceTransformer
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
 import embed_walker
 
@@ -74,6 +77,7 @@ def record_semantic_state(state: str) -> None:
 def model() -> SentenceTransformer:
     global MODEL_CACHE
     if MODEL_CACHE is None:
+        from sentence_transformers import SentenceTransformer
         try:
             MODEL_CACHE = SentenceTransformer(MODEL, device=DEVICE)
         except Exception as e:

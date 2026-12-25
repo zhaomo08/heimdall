@@ -13,11 +13,12 @@ const USAGE = `usage: heimdall <command>
   init [--harness pi|claude-code|codex|cursor|opencode|gemini-cli|deepseek|all]   configure backend + harness hooks
   setup [--model ID | --model-path F] [--threads N] [--instances N]      hardware-fit graft config + daemon
         [--accel auto|metal|cuda|cpu] [--graftd PATH] [--skip-daemon] [--detect-only]
-  search "<query>" [-n N] [--scope S] [--no-explore]          ranked + verified knowledge search
+  search "<query>" [-n N] [--scope S] [--workspace] [--json]     ranked + verified knowledge search
   insert --title T --body B [--keywords k1,k2]                record reusable knowledge
   ingest-email [--accounts a,b] [--limit N] [--root DIR]      index mailbox (read-only via cli-email)
   doctor                                                      daemon + index health check
 
+  backup | restore SNAPSHOT NEW_HOME                          备份两库或恢复到全新目录
   daemon [--once] [--scan] [--dry-run]                        run the single-writer reconciler
   reconcile [PATH ...] [--all]                                converge the graph now (holds the lock)
   verify [--deep] [--json]                                    report drift; exit 1 if any. read-only
@@ -46,8 +47,46 @@ function checkFlags(cmd, args, allowed) {
   return 2;
 }
 
-function runSearch(args) {
-  return sh(BIN("kb-search.sh"), args);
+async function runSearch(args) {
+  const explicit = args.slice(1).includes("--workspace");
+  if (!args[0]) return sh(BIN("kb-search.sh"), args);
+  const { resolveBackend } = await import("./backend.mjs");
+  const { checkout, workspaceSearch } = await import("./workspace-search.mjs");
+  let view;
+  if (explicit) view = checkout();
+  else if (resolveBackend() === "sqlite") {
+    const { watchRoots } = await import("./depth.mjs");
+    const roots = watchRoots();
+    if (roots.length) {
+      try {
+        const c = checkout();
+        if (c.root !== c.primary && roots.some(r => c.primary === r || c.primary.startsWith(r + "/"))) view = c;
+      } catch { /* 当前目录可以在 Git 仓库外 */ }
+    }
+  }
+  if (!view) return sh(BIN("kb-search.sh"), args);
+  const option = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
+  const limit = Number(option("-n", 6));
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw Error("-n 需要 1–50");
+  const report = workspaceSearch(args[0], limit, option("--scope", "") || "", view);
+  if (!explicit) {
+    const global = spawnSync("/bin/bash", [BIN("kb-search.sh"), ...args, "--json", "-n", "50"], {encoding:"utf8"});
+    if (global.status !== 0) throw Error(global.stderr || global.stdout || "跨仓库查询失败");
+    const elsewhere = JSON.parse(global.stdout).results.filter(hit =>
+      ![view.primary, view.root].some(root => hit.path?.startsWith(root + "/")));
+    const strong = report.results.filter(hit => hit.verdict === "STRONG");
+    const weak = report.results.filter(hit => hit.verdict !== "STRONG");
+    report.results = [...strong, ...elsewhere, ...weak].slice(0, limit);
+  }
+  if (args.includes("--json")) console.log(JSON.stringify(report));
+  else {
+    console.log(report.workspace, report.branch);
+    for (const hit of report.results) {
+      const location = hit.path || hit.title;
+      console.log(`[${hit.verdict}] ${location}${hit.line ? ":" + hit.line : ""}  ${hit.snippet || ""}`);
+    }
+  }
+  return 0;
 }
 async function runInsert(args) {
   const get = (f) => {
@@ -152,7 +191,7 @@ function writeConfig(harness) {
   mkdirSync(dirname(configPath()), { recursive: true });
   const cfg = existsSync(configPath())
     ? JSON.parse(readFileSync(configPath(), "utf8"))
-    : { version: 1 };
+    : { version: 1, backend: "sqlite" };
   cfg.harness = harness;
   writeFileSync(configPath(), JSON.stringify(cfg, null, 2) + "\n");
 }
@@ -190,7 +229,7 @@ function runInit(args) {
   );
   console.log(`adapter: ${JSON.stringify(installed)}`);
   console.log(
-    "backend: @nanonets/graft (npm) — install with: npm i -g @nanonets/graft, then: heimdall doctor",
+    "请在 ~/.heimdall/config.json 中配置 roots，然后运行 heimdall daemon --once --scan 和 heimdall doctor",
   );
   return 0;
 }
@@ -287,14 +326,26 @@ async function runVerify(args) {
       { deep: args.includes("--deep"), enqueue: false },
     );
     const stats = journal.stats();
+    const oldest = journal.db.prepare("SELECT min(enqueued_at) AS t FROM queue").get().t;
+    stats.oldestQueuedSeconds = oldest == null ? null : Math.max(0, Math.floor((Date.now() - oldest) / 1000));
+    let reconciler = null;
+    try { reconciler = JSON.parse(readFileSync(join(dirname(journalPath()), "reconciler-status.json"), "utf8")); }
+    catch (err) { if (err.code !== "ENOENT") throw err; }
     if (args.includes("--json")) {
-      console.log(JSON.stringify({ ok: drift.length === 0, drift, stats }, null, 2));
+      console.log(JSON.stringify({ ok: drift.length === 0, drift, stats, reconciler }, null, 2));
     } else if (drift.length) {
       for (const d of drift) console.log(`DRIFT ${d.why}\t${d.path}`);
       console.log(`\n${drift.length} drifted path(s) of ${stats.paths}. Run: heimdall reconcile --all`);
     } else {
       console.log(`ok: ${stats.paths} paths, ${stats.nodes} nodes, ${stats.edges} edges, ` +
         `${stats.pending} pending, ${stats.queued} queued — no drift`);
+    }
+    if (!args.includes("--json")) {
+      if (stats.oldestQueuedSeconds !== null) console.log(`最早队列记录距今 ${stats.oldestQueuedSeconds}s`);
+      if (reconciler) {
+        console.log(`最近审计 ${reconciler.lastAudit} (PID ${reconciler.pid})`);
+        if (reconciler.lastError) console.log("最近记录的错误", reconciler.lastError);
+      }
     }
     return drift.length ? 1 : 0;
   } finally {
@@ -529,6 +580,7 @@ async function runHint(args) {
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   switch (cmd) {
+    case "backup": case "restore": return (await import("./snapshot.mjs")).runSnapshot(cmd, rest);
     case "init": return runInit(rest);
     case "setup": return (await import("./setup.mjs")).runSetup(rest);
     case "daemon": return runDaemon(rest);

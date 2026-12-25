@@ -13,7 +13,8 @@
 # asks "is the plumbing installed", which stayed true the whole time. The final
 # gate asks "does the store actually agree with the filesystem", which did not.
 set -u
-GRAFT="${GRAFT:-$(command -v graft 2>/dev/null || echo "$HOME/.local/bin/graft")}"
+GRAFT_OVERRIDE="${GRAFT:-}"
+GRAFT="${GRAFT:-$HOME/.local/bin/graft}"
 VERBOSE=0; [ "${1:-}" = "-v" ] && VERBOSE=1
 
 
@@ -43,6 +44,7 @@ fail() { echo "FAIL: $1"; exit 1; }
 ok() { [ "$VERBOSE" = 1 ] && echo "ok: $1"; }
 
 if [ "$BACKEND" = "sqlite" ]; then
+	GRAFT="${GRAFT_OVERRIDE:-$(dirname "$0")/graft-lite.mjs}"
 	[ -x "$GRAFT" ] || { echo "SETUP NEEDED: $GRAFT 不存在（应软链到 bin/graft-lite.mjs）"; exit 1; }
 	timeout 10 "$GRAFT" stats >/dev/null 2>&1 || fail "graft-lite stats 无响应"
 	ok "graft-lite 就绪 ($GRAFT)"
@@ -56,6 +58,8 @@ if [ "$BACKEND" = "sqlite" ]; then
 		[ "${HIT:-0}" -gt 0 ] 2>/dev/null || fail "冒烟查询失败 (\"$PROBE\")"
 		ok "冒烟查询命中 ($PROBE)"
 	fi
+	[ -f "$HOME/.heimdall/journal.db" ] || fail "缺少 journal.db"
+	timeout 90 node "$(dirname "$0")/heimdall.js" verify || fail "索引未收敛或无法核实"
 	echo "HEALTHY"
 	exit 0
 fi

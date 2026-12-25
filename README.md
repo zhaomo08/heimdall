@@ -69,7 +69,7 @@ export GRAFT="$HOME/.local/bin/graft"
 }
 ```
 
-把 `roots` 改为自己的项目目录，把第三方源码、缓存与应用运行时数据加入 `exclude`。**必须显式设置 `backend: "sqlite"`**；代码的兼容默认值仍是 `graft`。也可用环境变量 `HEIMDALL_BACKEND=sqlite` 覆盖。
+把 `roots` 改为自己的项目目录，把第三方源码、缓存与应用运行时数据加入 `exclude`。首次运行 `heimdall init` 会在新配置中写入 `backend: "sqlite"`。手动配置请加上此字段，历史配置缺少该字段时沿用 graft。也可用环境变量 `HEIMDALL_BACKEND=sqlite` 覆盖。
 
 ```bash
 # 首次扫描，完成后退出
@@ -81,7 +81,7 @@ heimdall daemon
 
 macOS 可使用 launchd，Linux 可使用 systemd 托管常驻命令。服务需要使用 Node 的绝对路径，并设置可用的 Python 路径与 `GRAFT` 环境变量；上述命令不会自动安装常驻服务。
 
-> 当前 `package.json` 仍保留原上游包名、元数据和自动安装脚本。本分支按源码安装，不使用旧 npm 包作为安装入口。需要开发依赖时执行 `npm install --ignore-scripts`，避免触发上游的模型构建与后台初始化。
+开发依赖可用 `npm ci --ignore-scripts` 安装。包元数据指向独立维护仓库，安装后由使用者显式执行初始化。
 
 ### 可选：启用符号级索引
 
@@ -123,7 +123,20 @@ heimdall verify --json
 | `STALE` / `REMOVED` | 路径失效，应忽略该结果 |
 | `NOPATH` | 手工笔记等没有文件锚点的条目 |
 
-纯中文抽象描述无法自动匹配英文代码的含义。建议把“字幕生成”写成“字幕 生成 subtitle SRT”；当前尚未接入自动翻译、向量召回或 RRF 融合。
+纯中文查询会按内置术语表补充英文关键词，例如“字幕”补充 `subtitle srt transcribe`。可信度按用户原词回磁盘核实。设置 `KB_QUERY_EXPANSION=0` 可在同一索引上对比效果。
+
+## 工作区检索、诊断与恢复
+
+在已监听主仓库的 Git worktree 中，普通 SQLite 搜索先展示当前分支正文核实的命中，再补其他项目。输出标明工作区路径和分支。使用 `heimdall search "查询词" --workspace --json` 可以只查当前 checkout。工作区查询即时读取 Git 跟踪文件和未忽略的新文件，遵守凭证和主仓库排除规则，跳过符号链接、二进制和超过 256 KiB 的文件。耗时随工作区文件数增长。
+
+`heimdall doctor` 对 SQLite 运行查询冒烟和漂移检查。使用 `heimdall verify --json` 查看漂移路径、排队时间和 reconciler 上次记录的审计与错误。旧 daemon 没有状态记录时该字段为 null。
+
+```bash
+snapshot=$(heimdall backup) && heimdall restore "$snapshot" "$HOME/heimdall-restore-check"
+HOME="$HOME/heimdall-restore-check" HEIMDALL_BACKEND=sqlite GRAFT_DB="$HOME/heimdall-restore-check/.graft/graft.db" heimdall search "已知笔记标题"
+```
+
+`backup` 把 journal 与 FTS 库写入 `~/.heimdall/backups/snapshot-*`，使用 SQLite 备份接口和完整性检查。常驻服务在两批任务之间处理备份请求，升级后需要先让常驻进程加载新版。服务停止时 CLI 自行持锁。恢复目标必须是全新目录，包含两份数据库。根目录配置与源码仍由原机器管理。建议保留最近 7 份通过恢复验证的快照，另存一份到备份盘；当前保留与异机复制由使用者管理。
 
 ## 接入编程助手
 
@@ -153,7 +166,7 @@ HEIMDALL_BACKEND=sqlite GRAFT="$HOME/.local/bin/graft" \
 
 | 工具 | 参数与作用 |
 |---|---|
-| `kb_search` | `query`、可选 `n`：检索并核实结果 |
+| `kb_search` | `query`、可选 `n`：检索并核实结果，SQLite 可传 `scope` 限制路径和 `json: true` 读取含匹配片段、正文覆盖率的 JSON 文本 |
 | `kb_insert` | `title`、`body`、可选逗号分隔的 `keywords`：录入笔记 |
 | `kb_sync` | 无参数：请求索引收敛；已有 daemon 时提示由它持续处理 |
 
@@ -188,6 +201,7 @@ Claude Code 在 `~/.claude.json` 注册 MCP；Codex 使用 `~/.codex/config.toml
 | `tests/` | 功能与不变量测试 |
 
 ```bash
+npm run test:sqlite
 node --test tests/
 node scripts/eval-search.mjs -v
 

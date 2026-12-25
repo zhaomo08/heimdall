@@ -18,10 +18,12 @@ Q="${1:?usage: kb-search \"<query>\" [-n N] [--scope S] [--no-explore]}"
 shift
 N=6
 SCOPE=""
+OUTPUT=text
 while [ $# -gt 0 ]; do
 	case "$1" in
 		-n) [ $# -ge 2 ] && { N="${2:-6}"; shift 2; } || { N=6; shift; } ;;
 		--scope) [ $# -ge 2 ] && { SCOPE="${2:-}"; shift 2; } || shift ;;
+		--json) OUTPUT=json; shift ;;
 		--no-explore) shift ;;
 		*) shift ;;
 	esac
@@ -30,7 +32,7 @@ done
 SELF="$(readlink -f "$0" 2>/dev/null || python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0" 2>/dev/null || echo "$0")"
 SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd -P)"
 
-export GRAFT="${GRAFT:-$(command -v graft 2>/dev/null || echo "$HOME/.local/bin/graft")}"
+LEGACY_GRAFT="${GRAFT:-$HOME/.local/bin/graft}"
 MNEMOSYNE="${MNEMOSYNE:-$(command -v mnemosyne 2>/dev/null || echo "$HOME/.local/bin/mnemosyne")}"
 BACKEND="${HEIMDALL_BACKEND:-}"
 if [ -z "$BACKEND" ] && [ -f "$HOME/.heimdall/config.json" ]; then
@@ -39,6 +41,8 @@ try: print(json.load(open(os.path.expanduser("~/.heimdall/config.json"))).get("b
 except Exception: print("graft")' 2>/dev/null || echo graft)
 fi
 BACKEND="${BACKEND:-graft}"
+
+if [ "$BACKEND" = sqlite ]; then export GRAFT="${GRAFT:-$SCRIPT_DIR/graft-lite.mjs}"; else export GRAFT="$LEGACY_GRAFT"; fi
 
 run_mnemosyne() {
 	if [ ! -x "$MNEMOSYNE" ]; then
@@ -106,10 +110,11 @@ run_sqlite() {
 	local VERIFY="$SCRIPT_DIR/kb_search_verify.py"
 	[ -x "$GRAFT" ] || { echo "sqlite 后端选中但 $GRAFT 不存在（应软链到 bin/graft-lite.mjs）"; exit 0; }
 	[ -f "$VERIFY" ] || { echo "ERROR: verify script missing: $VERIFY"; exit 1; }
-	echo "== retrieve (sqlite FTS5): $Q"
-	R=$("$GRAFT" retrieve "$Q" --top-k 12 2>/dev/null)
+	[ "$OUTPUT" = json ] || echo "== retrieve (sqlite FTS5): $Q"
+	[[ "$N" =~ ^[1-9][0-9]?$ ]] && [ "$N" -le 50 ] || { echo "需要 -n 1–50" >&2; exit 2; }
+	R=$("$GRAFT" retrieve "$Q" --scope "$SCOPE" --top-k "$((N * 2))") || exit 1
 	printf '%s' "$R" | grep -q '"status": 0' || { echo "ERROR: graft-lite 无响应"; exit 1; }
-	python3 "$VERIFY" "$R" "top matches" "$SCOPE" "$N" "$Q"
+	printf '%s' "$R" | python3 "$VERIFY" - "top matches" "$SCOPE" "$N" "$Q" "$OUTPUT" || exit 1
 	# 不再跑 explore 二次召回：它拿命中节点的 keywords 再搜，而我们的 keywords 只有
 	# typescript/markdown 这类语言标签，等于随机捞同语言文件（实测全是 WEAK、正文
 	# 覆盖 0–33%），白占一半输出。--no-explore 仍接受，兼容旧调用。

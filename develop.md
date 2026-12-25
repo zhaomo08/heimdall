@@ -83,8 +83,7 @@ flowchart TB
 1. **单写者 + 电平触发**。钩子从不告诉图「改了什么」，只说「这个路径可能变了」。
    reconciler 拿到路径后回磁盘重读，让图去匹配文件。跑两次和跑一次结果完全相同，
    所以并发编辑、漏事件、乱序事件都无害。
-2. **journal 是权威，索引是投影**。`graft.db` 随时可以删掉重建，
-   `journal.db` 才是事实来源。
+2. **journal 是权威，索引是投影**。文件投影可以重建，手工笔记只保存在 `graft.db`，备份需要同时覆盖两库。
 
 ---
 
@@ -173,7 +172,7 @@ heimdall doctor                   # 应输出 HEALTHY
 > agent 的上下文。规则在 `bin/lib/reconcile.mjs` 的 `SECRET_DENY`，
 > 回归测试在 `tests/local-patches.test.mjs`。
 
-改完 `roots` 或 `exclude` 后需要重建索引（第 6 节）。
+改完配置后重启 reconciler。新增根目录需要扫描已有文件，新增排除项由启动审计清理。
 
 ---
 
@@ -343,19 +342,9 @@ node scripts/eval-search.mjs -v   # hit@1/3/10、MRR，按 exact / concept 分�
 目标符号不在索引内），不是待办队列，数字大属正常。`queued` 才是待处理的
 hint 队列，长期非 0 才说明 daemon 没在消费。
 
-### 重建索引
+### 备份与恢复演练
 
-改了 `roots` / `exclude`，或怀疑索引脏了：
-
-```bash
-launchctl unload ~/Library/LaunchAgents/com.heimdall.reconciler.plist
-rm -f ~/.heimdall/reconciler.lock ~/.heimdall/journal.db* ~/.graft/graft.db*
-heimdall daemon --once --scan          # 本机约 47 秒
-launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
-```
-
-只重建检索索引、保留 journal 是不行的——投影是在 reconcile 过程中写的，
-两个库要一起清。
+用 `heimdall backup` 生成已校验的两库快照，按 README 的恢复命令在独立目录回读已知源码和手工笔记。调整排除规则后观察启动审计和 `verify --json` 的结果。运维过程保留现有数据库和单写者锁。
 
 ### 磁盘占用
 

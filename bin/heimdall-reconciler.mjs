@@ -6,7 +6,8 @@
 // filesystem watch events, hook-emitted paths, and a periodic audit. It reads
 // the actual file to decide what the graph should contain, so a wrong hint, a
 // missed hint, or ten thousand duplicate hints all converge to the same graph.
-import { watch } from "node:fs";
+import { serveBackupRequests } from "./lib/snapshot.mjs";
+import { renameSync, writeFileSync, watch } from "node:fs";
 import { readdirSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -123,6 +124,12 @@ export async function runDaemon(argv = [], { log = console.error } = {}) {
   }
 
   let lastAudit = Date.now();
+  const statusFile = join(HOME, ".heimdall", "reconciler-status.json");
+  const status = { pid: process.pid, lastAudit: null, lastError: null };
+  function recordStatus() {
+    writeFileSync(statusFile + ".tmp", JSON.stringify(status), { mode: 0o600 });
+    renameSync(statusFile + ".tmp", statusFile);
+  }
   try {
     // Startup convergence pass. Runs on EVERY boot, not just a fresh journal:
     // a supervised daemon can be restarted after downtime (or after a manual
@@ -134,9 +141,12 @@ export async function runDaemon(argv = [], { log = console.error } = {}) {
       const { evicted } = evictExcluded(ctx, HOME);
       if (evicted) log(`exclude: forgot ${evicted} policy-excluded row(s)`);
       const drift = audit(ctx);
+      status.lastAudit = new Date().toISOString();
+      recordStatus();
       if (drift.length) log(`startup audit: re-queued ${drift.length} drifted path(s)`);
     }
     do {
+      serveBackupRequests();
       ingestHints(queueHintPath(), journal, { skip: (p) => skipPath(p, HOME) });
       const { processed, results } = drain(ctx);
       if (processed) {
@@ -144,7 +154,11 @@ export async function runDaemon(argv = [], { log = console.error } = {}) {
         for (const r of results) tally[r.action] = (tally[r.action] ?? 0) + 1;
         log(`reconciled ${processed}: ${JSON.stringify(tally)}`);
         for (const r of results) {
-          if (r.action === "error" || r.action === "deferred") log(`  ${r.action} ${r.path}: ${r.reason}`);
+          if (r.action === "error" || r.action === "deferred") {
+            status.lastError = { at: new Date().toISOString(), action: r.action, path: r.path, reason: r.reason };
+            recordStatus();
+            log(`  ${r.action} ${r.path}: ${r.reason}`);
+          }
           // A stale result means a newer change landed mid-reconcile. Re-queue
           // and converge on the next pass rather than committing old data.
           if (r.action === "stale") journal.enqueue(r.path, "stale-retry");
@@ -163,6 +177,8 @@ export async function runDaemon(argv = [], { log = console.error } = {}) {
         if (evicted) log(`exclude: forgot ${evicted} policy-excluded row(s)`);
         const drift = audit(ctx);
         lastAudit = Date.now();
+        status.lastAudit = new Date(lastAudit).toISOString();
+        recordStatus();
         if (drift.length) log(`audit: re-queued ${drift.length} drifted path(s)`);
       }
       if (!opts.once) await sleep(processed ? 50 : opts.interval);
