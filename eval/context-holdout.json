@@ -1,0 +1,10 @@
+[
+  ["recover from a crashed indexing process", "lock.mjs"],
+  ["restore database backup", "snapshot.mjs"],
+  ["extract function names from source", "extract.mjs"],
+  ["choose storage backend", "backend.mjs"],
+  ["如何接入不同编程助手", "adapters.mjs"],
+  ["编辑后的文件排队等待处理", "hints.mjs"],
+  ["获取邮件内容", "ingest-email.mjs"],
+  ["监听目录对应的解析深度", "depth.mjs"]
+]

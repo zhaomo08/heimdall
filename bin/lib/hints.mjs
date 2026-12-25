@@ -11,6 +11,7 @@
 // prompt to go look. That is what keeps a missed, duplicated, or wrong hint
 // from being able to corrupt the graph.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
+import { acceptsHint } from "./edit-events.mjs";
 import { dirname } from "node:path";
 
 /** Append a path hint. Safe from any process, no lock required. */
@@ -28,7 +29,7 @@ export function emitHint(file, path, reason = "hook") {
  *
  * @returns {number} paths enqueued
  */
-export function ingestHints(file, journal, { skip = () => false } = {}) {
+export function ingestHints(file, journal, { skip = () => false, config } = {}) {
   if (!existsSync(file)) return 0;
   const tmp = `${file}.ingest`;
   try {
@@ -46,6 +47,8 @@ export function ingestHints(file, journal, { skip = () => false } = {}) {
     if (typeof p !== "string" || !p.startsWith("/") || seen.has(p)) continue;
     seen.add(p);
     if (skip(p)) continue;
+    const fromTool = rec.reason !== "cli" && !String(rec.reason).startsWith("insert:");
+    if (fromTool && config && !acceptsHint(p, config)) continue;
     journal.enqueue(p, rec.reason ?? "hint");
     n++;
   }

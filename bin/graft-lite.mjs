@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 // graft-lite — graft 协议兼容的 CLI，存储层见 lib/kb-store.mjs。
 // 替代 NanoNets/Graft：不用编译 C++、不用下 gguf 模型、不用 daemon。
-// ponytail: 只做 BM25 词法检索，没有向量语义。heimdall 的 STRONG/WEAK 层
-//   本来就要拿查询词回文件内容里复核，词法召回 + 内容复核已覆盖主要场景。
-//   真需要语义时的升级路径：在 search() 里并一路 embedding 召回做 RRF 融合。
+// 显式开启向量模式后按文件排名融合，缓存缺失时仍可词法检索。
 import { openStore } from "./lib/kb-store.mjs";
 
 const store = openStore();
@@ -30,9 +28,21 @@ switch (cmd) {
   case "get":
     out({ status: 0, result: store.get(positional[0]) ?? {} });
     break;
-  case "retrieve":
-    out({ status: 0, result: { results: store.search(positional[0], Number(flag("--top-k", 12)), flag("--scope", "")) } });
+  case "retrieve": {
+    const limit = Number(flag("--top-k", 12));
+    const scope = flag("--scope", "");
+    let results = store.search(positional[0], limit, scope);
+    if (process.env.HEIMDALL_VECTOR === "1") {
+      try {
+        const { vectorRetrieve } = await import("./lib/vector-search.mjs");
+        results = await vectorRetrieve(store, positional[0], results, limit, scope);
+      } catch (error) {
+        console.error("向量召回不可用，保留词法结果", error.message);
+      }
+    }
+    out({ status: 0, result: { results } });
     break;
+  }
   case "explore": {
     // 图游走的轻量替代：拿 top 命中的 keywords 再召回一轮，作为"相关的既往工作"。
     const beam = Number(flag("--beam", 6));

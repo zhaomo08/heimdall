@@ -78,7 +78,7 @@ heimdall depth ~/AI/heimdall/bin/heimdall.js
 
 ## 检索与可信度
 
-`--workspace` 只查当前 Git 工作区，包含已跟踪文件和未被 Git 忽略的新文件。工作区即时读取正文，遵守凭证及主仓库排除规则，跳过符号链接、二进制和超过 256 KiB 的文件。耗时随文件数增长。普通跨库检索使用持久索引。
+`--workspace` 只查当前 Git 工作区，包含已跟踪文件和未被 Git 忽略的新文件。工作区即时读取正文，遵守凭证及主仓库排除规则，跳过符号链接、二进制和超过 256 KiB 的文件。耗时随文件数增长。普通跨库检索沿用持久索引的排名，额外核对当前分支与主目录的差异和未跟踪文件。
 
 | 标记 | 如何使用 |
 |---|---|
@@ -96,6 +96,22 @@ heimdall verify --json
 ```
 
 `hint` 提醒索引器重新检查文件。文件监听、编辑提示和定期审计由同一个 reconciler 处理。`doctor` 会检查检索链路和索引漂移。`verify --json` 列出漂移路径、排队数量、最早队列记录的等待时间，以及最近记录的审计和错误。服务升级后首次启动才会生成审计状态文件。
+
+## Memmy 联动
+
+在受监听的 Git 仓库或它的工作区内运行 `heimdall context "queryTokens"`。返回 JSON 中的 `repositoryId` 按主仓库路径计算，`results` 最多包含两个 `STRONG` 路径，可附行号。工作区沿用本地路径，输出不包含源码。此入口使用 SQLite，需配合支持该命令的 Memmy Hook。编辑后，`hint --stdin` 只处理写入工具的输入字段和补丁文件头，在已配置的监听范围内排除目录、凭证和软链。
+
+### 可选的离线向量检索
+
+默认关闭。要求本机已有 Memmy 的 Transformers.js 依赖和 `Xenova/all-MiniLM-L6-v2` 量化模型。默认使用 `~/AI/memmy-agent` 和 `~/.memmy/memory-service/model-cache`，可通过 `HEIMDALL_MEMMY_ROOT` 和 `HEIMDALL_MODELS` 指定本机可信的绝对路径。
+
+```bash
+# 指定已进入 SQLite 文件索引的源码目录
+heimdall vector-index ~/AI/heimdall/bin/lib
+HEIMDALL_VECTOR=1 heimdall search "restore database backup" --json
+```
+
+重复构建会复用内容哈希未变的文件，并清理指定范围内已删除的条目。派生缓存位于 `~/.heimdall/code-minilm-q8-v1.db`，只保存路径、节点 ID、哈希和向量。摘要取文件路径及正文开头 1400 字节，最多读取 256 KiB 的源码文件。查询按文件融合词法与向量排名，仍用原查询复核正文。缺少缓存或模型时保留词法结果。Memmy 前置 Hook 默认禁用向量。详见[协作优化与验证计划](docs/context-routing-plan.md)。
 
 ## 接入编程助手
 
@@ -152,6 +168,7 @@ snapshot=$(heimdall backup) && heimdall restore "$snapshot" "$HOME/heimdall-rest
 
 ```bash
 npm run test:sqlite
+node scripts/eval-context.mjs
 node scripts/eval-search.mjs -v
 KB_QUERY_EXPANSION=0 node scripts/eval-search.mjs -v
 ```

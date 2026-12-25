@@ -24,6 +24,14 @@ export const toMatch = (q) => {
   return t.length ? t.map((x) => `"${x}"`).join(" OR ") : null;
 };
 
+export function retrievalPenalty(title, query) {
+  if (/\/query-expansion\.mjs(?::\d+)?$/i.test(title) &&
+      !/query[-_ ]?expansion|expandQuery|术语表|查询扩展/i.test(query)) return 0.05;
+  const factor = Number(process.env.KB_ARTIFACT_PENALTY ?? 0.3);
+  const artifact = /(^|\/)(tests|__tests__|spec|specs|data)(\/|$)|\.(test|spec)\.|\.json$/i;
+  return factor < 1 && artifact.test(title) ? factor : 1;
+}
+
 export function openStore(file = dbPath()) {
   mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -101,11 +109,6 @@ export function openStore(file = dbPath()) {
       // tunnel 配置" gold 由 rank1 降到 2：带 tunnel 的路径吃满身份权重，压过 RUNBOOK 的正文命中）。
       // exact/bilingual 切片受益（英文标识符在路径里）。要换取更大整体收益时设 KB_W_CONTENT=0.4。
       const W_CONTENT = Number(process.env.KB_W_CONTENT ?? 1);
-      // 默认开（=0.3）：测试/规格产物降权。实现文件才是"以前写过没"的答案，测试只是佐证。
-      // 命中 tests/__tests__/spec/specs 目录或 *.test.*/*.spec.* 文件名时给软惩罚（保留命中、
-      // 不硬删，唯一命中时仍能出）。31 条 gold 无一是测试文件，故安全；.md 不在此列——有 gold
-      // 是 README/RUNBOOK/调研。冻结快照实测：全切片不退步，exact hit@1 +8、bilingual hit@3 +22。
-      const ARTIFACT = Number(process.env.KB_ARTIFACT_PENALTY ?? 0.3);
       return stmt.find.all(toks.map((t) => `"${t}"`).join(" OR "), scope, scope, Math.max(limit * 6, 60))
         .map((r) => {
           const pathL = r.title.toLowerCase();
@@ -115,9 +118,7 @@ export function openStore(file = dbPath()) {
             if (contentL.includes(t)) return a + idf.get(t) * W_CONTENT;
             return a;
           }, 0) / total;
-          const art = ARTIFACT < 1 &&
-            (/(^|\/)(tests|__tests__|spec|specs|data)(\/|$)/.test(r.title) || /\.(test|spec)\./.test(r.title) || /\.json$/i.test(r.title))
-            ? ARTIFACT : 1;
+          const art = retrievalPenalty(r.title, q);
           delete r.ftstext;
           return { ...r, keywords: JSON.parse(r.keywords || "[]"), score: r.score * cov * cov * art };
         })

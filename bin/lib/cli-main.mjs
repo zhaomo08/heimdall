@@ -14,6 +14,7 @@ const USAGE = `usage: heimdall <command>
   setup [--model ID | --model-path F] [--threads N] [--instances N]      hardware-fit graft config + daemon
         [--accel auto|metal|cuda|cpu] [--graftd PATH] [--skip-daemon] [--detect-only]
   search "<query>" [-n N] [--scope S] [--workspace] [--json]     ranked + verified knowledge search
+  vector-index DIR                                            构建或刷新本机代码向量缓存\n  context "<query>"                                           前置 Hook 专用，返回最多两个可信路径
   insert --title T --body B [--keywords k1,k2]                record reusable knowledge
   ingest-email [--accounts a,b] [--limit N] [--root DIR]      index mailbox (read-only via cli-email)
   doctor                                                      daemon + index health check
@@ -68,16 +69,13 @@ async function runSearch(args) {
   const option = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
   const limit = Number(option("-n", 6));
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw Error("-n 需要 1–50");
-  const report = workspaceSearch(args[0], limit, option("--scope", "") || "", view);
+  let globalHits = null;
   if (!explicit) {
-    const global = spawnSync("/bin/bash", [BIN("kb-search.sh"), ...args, "--json", "-n", "50"], {encoding:"utf8"});
+    const global = spawnSync("/bin/bash", [BIN("kb-search.sh"), ...args, "--json"], {encoding:"utf8"});
     if (global.status !== 0) throw Error(global.stderr || global.stdout || "跨仓库查询失败");
-    const elsewhere = JSON.parse(global.stdout).results.filter(hit =>
-      ![view.primary, view.root].some(root => hit.path?.startsWith(root + "/")));
-    const strong = report.results.filter(hit => hit.verdict === "STRONG");
-    const weak = report.results.filter(hit => hit.verdict !== "STRONG");
-    report.results = [...strong, ...elsewhere, ...weak].slice(0, limit);
+    globalHits = JSON.parse(global.stdout).results;
   }
+  const report = workspaceSearch(args[0], limit, option("--scope", "") || "", view, globalHits);
   if (args.includes("--json")) console.log(JSON.stringify(report));
   else {
     console.log(report.workspace, report.branch);
@@ -269,7 +267,7 @@ async function runReconcile(args) {
       // Drain whatever hooks and scripts have hinted since the last pass. A
       // one-shot run is the whole self-healing story on a machine with no
       // daemon, so it must consume the same inbox the daemon does.
-      ingestHints(queueHintPath(), journal, { skip: (p) => skipPath(p, os.homedir()) });
+      ingestHints(queueHintPath(), journal, { config: ctx.config, skip: (p) => skipPath(p, os.homedir()) });
       if (all) audit(ctx, { deep: true });
       for (const p of paths) {
         if (skipPath(p, os.homedir())) { console.error(`skip ${p}`); continue; }
@@ -539,22 +537,12 @@ async function runHint(args) {
     import("./hints.mjs"), import("./depth.mjs"),
   ]);
   const paths = args.filter((a) => !a.startsWith("--"));
-  // --stdin: harness hooks (Claude Code PostToolUse) hand us the tool call as
-  // JSON on stdin. We pull every string that looks like a path out of it rather
-  // than depending on one schema — a false positive costs one stat, a missed
-  // path costs accuracy until the next audit.
   if (args.includes("--stdin")) {
-    let raw = "";
-    try { raw = readFileSync(0, "utf8"); } catch { /* no stdin */ }
-    for (const m of raw.matchAll(/"((?:\/|~\/)[^"\\]{1,4096})"/g)) {
-      paths.push(m[1].startsWith("~/") ? join(os.homedir(), m[1].slice(2)) : m[1]);
-    }
-    // Codex's apply_patch carries its paths inside the patch text, usually
-    // relative to the payload's cwd, so the quoted-path scan above misses them.
-    const cwd = raw.match(/"cwd"\s*:\s*"([^"\\]+)"/)?.[1] ?? process.cwd();
-    for (const m of raw.matchAll(/\*\*\* (?:Add File|Update File|Delete File|Move to): ([^"\\]+)/g)) {
-      paths.push(resolve(cwd, expandPath(m[1].trim())));
-    }
+    const { editPaths, acceptsHint } = await import("./edit-events.mjs");
+    const { loadConfig } = await import("./depth.mjs");
+    const config = loadConfig();
+    const raw = readFileSync(0, "utf8");
+    paths.push(...editPaths(raw).filter(path => acceptsHint(path, config)));
   }
   if (!paths.length) {
     if (args.includes("--stdin")) return 0; // nothing path-like; not an error
@@ -572,7 +560,7 @@ async function runHint(args) {
       // reads like success on a typo'd path, so say what will happen.
       console.error(`hinted: ${abs} (path does not exist — will reconcile as absent)`);
     }
-    emitHint(hintFile, abs, "cli");
+    emitHint(hintFile, abs, args.includes("--stdin") ? "hook" : "cli");
   }
   return 0;
 }
@@ -591,6 +579,23 @@ export async function main(argv) {
     case "score": return await runScore(rest);
     case "depth": return runDepth(rest);
     case "hint": return runHint(rest);
+    case "vector-index": {
+      const { buildVectors } = await import("./vector-search.mjs");
+      console.log(JSON.stringify(await buildVectors(rest[0])));
+      return 0;
+    }
+    case "context": {
+      const { codeContext } = await import("./code-context.mjs");
+      if (!rest[0] || rest[0].startsWith("-")) throw Error("需要检索关键词");
+      console.log(JSON.stringify(codeContext(rest[0], query => {
+        const proc = spawnSync("/bin/bash", [BIN("kb-search.sh"), query, "-n", "8", "--json"], {
+          env: { ...process.env, HEIMDALL_BACKEND: "sqlite" }, encoding: "utf8", timeout: 3000
+        });
+        if (proc.status !== 0) throw Error("检索失败");
+        return JSON.parse(proc.stdout).results;
+      })));
+      return 0;
+    }
     case "search": return runSearch(rest);
     case "insert": return await runInsert(rest);
     case "ingest-email": return await runIngestEmail(rest);

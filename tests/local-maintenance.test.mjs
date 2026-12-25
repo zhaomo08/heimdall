@@ -79,4 +79,32 @@ test("linked worktree 优先当前内容，保留跨库命中并忽略主仓库�
   const report = JSON.parse(run("search","uniquephoton","--json"));
   assert.deepEqual(report.results.map(hit=>hit.path),[join(current,"new.md"),join(other,"cross.md")]);
   assert.ok(report.results.every(hit=>hit.snippet.includes("uniquephoton")));
+  const context = JSON.parse(run("context","uniquephoton"));
+  assert.match(context.repositoryId,/^[0-9a-f]{16}$/);
+  assert.deepEqual(context.results.map(hit=>hit.path),report.results.map(hit=>hit.path));
+  assert.ok(context.results.every(hit=>hit.verdict==="STRONG" && !("snippet" in hit)));
+  const main = JSON.parse(execFileSync(process.execPath,[cli,"context","uniquephoton"],{env,cwd:primary,encoding:"utf8"}));
+  assert.equal(main.repositoryId,context.repositoryId);
+  assert.ok(main.results.some(hit=>hit.path===join(primary,"old.md")));
+});
+
+test("编辑事件仅提示范围内的目标，忽略响应、正文、凭证和软链", async t => {
+  const { readFileSync, symlinkSync } = await import("node:fs");
+  const home = mkdtempSync(join(repo, "edit-fixture-"));
+  t.after(() => rmSync(home, {recursive:true, force:true}));
+  const root = join(home, "src");
+  mkdirSync(root);
+  mkdirSync(join(home, ".heimdall"));
+  symlinkSync(home, join(root,"link"));
+  writeFileSync(join(home, ".heimdall/config.json"), JSON.stringify({roots:{[root]:"file"}}));
+  const send = (tool_name, tool_input) => execFileSync(process.execPath,[cli,"hint","--stdin"],{
+    env: {...process.env,HOME:home}, stdio:["pipe","pipe","pipe"],
+    input: JSON.stringify({cwd:root,tool_name,tool_input,tool_response:{path:join(root,"false.md")}})
+  });
+  send("apply_patch",{command:"*** Update File: a.js\n*** Move to: new file.js\n+*** Add File: false.js\n*** Delete File: deleted.js"});
+  send("Write",{file_path:"added.md",content:join(root,"false.md")});
+  send("edit_file",{path:"added.py"});
+  for (const path of ["../other.txt","link/elsewhere.md",".env","./"]) send("Edit",{file_path:path});
+  const rows = readFileSync(join(home,".heimdall/hints.jsonl"),"utf8").trim().split("\n").map(line=>JSON.parse(line).path);
+  assert.deepEqual(rows,["a.js","new file.js","deleted.js","added.md","added.py"].map(f=>join(root,f)));
 });

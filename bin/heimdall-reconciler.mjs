@@ -71,6 +71,7 @@ export async function runDaemon(argv = [], { log = console.error } = {}) {
   // CLI roots win over config roots: an explicit instruction from the supervisor
   // is more trustworthy than an optional key in a user-editable file.
   const roots = opts.roots.length ? opts.roots.filter((r) => r && r.startsWith("/")) : watchRoots(cfg);
+  const hintConfig = opts.roots.length ? { ...cfg, watch_roots: roots } : cfg;
 
   const lock = new Lock(lockPath());
   if (!lock.acquire()) {
@@ -147,7 +148,7 @@ export async function runDaemon(argv = [], { log = console.error } = {}) {
     }
     do {
       serveBackupRequests();
-      ingestHints(queueHintPath(), journal, { skip: (p) => skipPath(p, HOME) });
+      ingestHints(queueHintPath(), journal, { config: hintConfig, skip: (p) => skipPath(p, HOME) });
       const { processed, results } = drain(ctx);
       if (processed) {
         const tally = {};

@@ -113,7 +113,7 @@ const expand = (p) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
  * path segment, `**` across segments. Anchored at the start, since roots are
  * prefixes.
  */
-function matchRoot(pattern, path) {
+export function matchRoot(pattern, path) {
   const pat = expand(pattern).replace(/\/+$/, "");
   if (!pat.includes("*")) return path === pat || path.startsWith(pat + "/");
   const rx = pat
