@@ -86,6 +86,10 @@ test("linked worktree 优先当前内容，保留跨库命中并忽略主仓库�
   const main = JSON.parse(execFileSync(process.execPath,[cli,"context","uniquephoton"],{env,cwd:primary,encoding:"utf8"}));
   assert.equal(main.repositoryId,context.repositoryId);
   assert.ok(main.results.some(hit=>hit.path===join(primary,"old.md")));
+  writeFileSync(join(current,"README.md"),"uniquephoton alpha");
+  writeFileSync(join(other,"cross.md"),"uniquephoton alpha beta gamma");
+  const ordered = JSON.parse(run("search","uniquephoton alpha beta gamma","--json"));
+  assert.deepEqual(ordered.results.slice(0,2).map(hit=>hit.path), [join(other,"cross.md"),join(current,"README.md")]);
 });
 
 test("编辑事件仅提示范围内的目标，忽略响应、正文、凭证和软链", async t => {

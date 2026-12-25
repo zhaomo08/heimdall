@@ -93,7 +93,11 @@ export function workspaceSearch(query, limit, scope, view = checkout(), globalHi
     fresh.push({ hit, weight: (coverage + terms.length / expanded.length) * retrievalPenalty(path, query) });
   }
   fresh.sort((a,b) => b.weight - a.weight || a.hit.path.localeCompare(b.hit.path));
-  // 只为新增或改动的高置信文件保留一个首位，其余位置沿用全局排名。
-  if (fresh[0]?.hit.verdict === "STRONG" && fresh[0].weight >= 1) ranked.unshift(fresh.shift().hit);
+  // 只提升一个高置信变更，同等覆盖率优先本地。保留覆盖更完整的全局结果。
+  if (fresh[0]?.hit.verdict === "STRONG" && fresh[0].weight >= 1) {
+    const { hit } = fresh.shift();
+    const at = ranked.findIndex(row => (row.contentCoverage ?? 0) <= hit.contentCoverage);
+    ranked.splice(at < 0 ? ranked.length : at, 0, hit);
+  }
   return { workspace: root, branch, results: [...ranked, ...fresh.map(row => row.hit)].slice(0, limit) };
 }
