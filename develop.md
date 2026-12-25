@@ -12,23 +12,26 @@
 | | |
 |---|---|
 | 上游仓库 | <https://github.com/ArihantDeva/heimdall>（MIT，整体合并到 0.12.4；之后只 cherry-pick 共用核心，最近一次 2026-11-04 到 `0bce859`；**2026-12-16 实测原仓库及账号已 404，现以 `zhaomo08/heimdall` 独立维护**） |
-| 我们的 fork | <https://github.com/zhaomo08/heimdall>（remote `origin`，只推这里，不向上游提 PR；上游更新走 sync 分支或 cherry-pick） |
+| 我们的 fork | <https://github.com/zhaomo08/heimdall>（remote `origin`，独立维护，日常更新以 develop 为准） |
 | 上游后端 | `@nanonets/graft`（npm，每仓库一张图）+ bge-m3 语义层（**本部署未使用**） |
 | 本地路径 | `/Users/mesay/AI/heimdall` |
 | remote | `upstream` → ArihantDeva/heimdall，`origin` → zhaomo08/heimdall |
 
 ### 分支约定
 
-| 分支 | 用途 |
+| 分支或标签 | 用途 |
 |---|---|
-| `main` | 纯镜像 `upstream/main`，**只快进**，不放任何本地提交 |
-| `develop` | 本地二开，唯一的开发分支 |
-| `sync/upstream-<sha>` | 临时合并分支，冲突在这里解决，验过了再并回 `develop` |
+| `develop` | GitHub 默认分支，本机常驻服务使用该分支。 |
+| `feature/*`、`fix/*` | 在独立 worktree 开发和测试，验收后合入 `develop`。 |
+| `main` | 保留最后的上游镜像历史。 |
+| `archive/*` | 记录整理时已合并的旧分支原位置，可从标签重新建分支。 |
+
+本机升级前检查运行目录是否干净并备份两库。快进 `develop` 后重启 launchd 服务，用 `heimdall verify --json` 对照状态文件中的 PID 和当前进程，再执行 `heimdall doctor`。新功能和恢复演练见 [README](README.md)。
 
 ### 和上游的关系
 
 本部署把检索后端换成了 `node:sqlite` + FTS5，**免编译、免模型、免额外 daemon**，
-上游的 reconciler、journal、信任判定层、harness 接线全部原样复用。
+在原 reconciler、journal 和磁盘核实逻辑上增加工作区检索、健康诊断与双库备份。
 
 上游 0.6.x 引入了 `HEIMDALL_BACKEND` / `config.json` 的 `backend` 键做后端分派，
 本地实现**注册成第三个后端 `sqlite`**（另两个是 `graft`、`mnemosyne`）。
@@ -211,7 +214,7 @@ heimdall insert --title "标题" --body "结论正文" --keywords k1,k2
 
 | 工具 | 作用 |
 |---|---|
-| `mcp__heimdall__kb_search` | 检索（`query`、`limit`） |
+| `mcp__heimdall__kb_search` | 检索（`query`、`n`、`scope`、`json`） |
 | `mcp__heimdall__kb_insert` | 录入可复用结论（`title`、`body`、`keywords`） |
 | `mcp__heimdall__kb_sync` | 强制收敛索引（daemon 在跑时会直接返回「无需手工 sync」） |
 
@@ -368,13 +371,13 @@ launchctl load ~/Library/LaunchAgents/com.heimdall.reconciler.plist
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| `another writer holds the lock — exiting` | 有残留进程。`pgrep -fl heimdall` 找出来 kill，再删 `~/.heimdall/reconciler.lock` |
+| `another writer holds the lock — exiting` | 确认 launchd 和锁中 PID 是否对应现役进程。常驻服务正常持锁时由它消费 hint，失效锁由 Lock 自动回收。 |
 | 搜不到刚写的文件 | 看 daemon 存活 + `~/.heimdall/logs/reconciler.log`；正常应在 4 秒内入索引 |
 | 结果全是 `WEAK` | 查询词太抽象。词法检索认具体的词（`"faster-whisper 转写 SRT"`），不认描述（`"处理音频的那个东西"`） |
 | `doctor` 卡很久 | 本地已修（macOS 无 GNU `timeout`）。若换机器仍卡，检查 `bin/kb-health.sh` 的 perl 兜底是否生效 |
 | 索引膨胀 | 检查 `exclude` 是否漏了大的三方 clone；`DIR_DENY` 只挡目录名，不挡整个仓库 |
 
-### 跟上游同步
+### 历史记录 · 早期上游同步
 
 **策略（2026-11-04 起）：不再整体合并，只 cherry-pick 共用核心。**
 上游 0.12.4 之后的主线是 graft + bge-m3 语义层（warm worker、embed-index、
@@ -382,7 +385,7 @@ LongMemEval、people.db），本机 sqlite 后端用不上；两边又都在改 
 audit / extract 这几块，整体合并每次都是手工冲突。值得拿的只有共用核心的正确性
 和性能修复：reconciler、journal、reconcile、extract、lock、hints、kb-health。
 
-节奏：一两个月看一次，或遇到核心 bug 时看。
+
 2026-12-20：原上游仓库及作者账号仍返回 404，已删除上游跟进技能及其定时任务。
 目前独立维护；以下命令仅保留为历史同步流程，上游不可访问时无法执行比对。
 后续检索优化按实际需求评估，以测试和检索评测验证收益。

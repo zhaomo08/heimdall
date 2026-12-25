@@ -1,58 +1,40 @@
 # Heimdall
 
-**给 AI 编程助手用的本地跨仓库检索层：先查以前写过什么，再开始实现。**
+给 AI 编程助手用的本地跨仓库搜索工具。用中文或代码标识符找回以前的实现，在 Git worktree 中优先查看当前分支的代码。
 
-[![许可证：MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![许可证 MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![维护分支 develop](https://img.shields.io/badge/branch-develop-28754e)](https://github.com/zhaomo08/heimdall/tree/develop)
 
-当前仓库由 [zhaomo08/heimdall](https://github.com/zhaomo08/heimdall) 独立维护，主要使用 **Node.js 内置 SQLite + FTS5** 后端。代码和笔记统一在本机索引，通过 CLI 或 MCP 返回带路径、可信度标记的检索结果。
-
-本分支源自 Arihant Deva 的 Heimdall，整体同步至上游 0.12.4 后逐步适配本地后端，并摘取部分共用核心修复。2026-12-20 复核时，原上游仓库与作者账号均返回 404；原因尚未确认。保留原 MIT 许可证和版权声明。
-
-## 当前能力
-
-- **跨项目全文检索**：统一索引配置目录下的代码和文档；FTS5 BM25 结合 IDF 加权查询词覆盖率排序。
-- **中英文混合查询**：中文连续字符切为 bigram，支持中文笔记与英文标识符一起检索。
-- **查询时核实**：读取磁盘上的文件正文，区分已核实命中、弱匹配、失效路径和无路径笔记。
-- **持续增量索引**：文件监听、编辑后的 hint、定期审计共用 reconciler；单写者锁和 journal 管理收敛。
-- **可选符号提取**：安装 Python tree-sitter 及相应语言包后提取符号和关系；未安装时降级到文件级。
-- **源码优先排序**：测试、规格、`data/` 和 JSON 文件默认软降权，仍保留检索机会；支持排除运行时目录。
-- **CLI 与 MCP**：`search`、`insert`、`hint` 等命令，以及 `kb_search`、`kb_insert`、`kb_sync` 三个 MCP 工具。
-
-这套 SQLite 检索是**词法检索**。当前使用路径不需要 embedding 模型、向量数据库、Graft 后端守护进程或 LLM API。仓库仍保留原上游的语义检索与其他后端代码，它们不代表本分支 SQLite 路径已启用的能力。
-
-## 工作方式
-
-```mermaid
-flowchart LR
-    F[代码与文档] --> R[reconciler 单写者]
-    H[编辑 hook / hint] --> R
-    R --> J[journal.db：路径与提取状态]
-    R --> S[graft.db：SQLite FTS5 索引]
-    Q[CLI / MCP 查询] --> S
-    S --> V[回磁盘核实]
-    V --> A[可信度标记与文件路径]
+```bash
+heimdall search "日志轮转"
+heimdall search "reconcilePath" --workspace
+heimdall search "single writer lock" --scope heimdall --json -n 3
 ```
 
-编辑 hook 只追加“这个路径可能变了”的提示；reconciler 重新读取文件后更新状态。`journal.db` 管理文件归属与索引状态，`graft.db` 是检索投影。手工 `insert` 的无路径笔记也存放在 `graft.db`，备份时两个数据库都要保留。
+| 场景 | Heimdall 怎么处理 |
+|---|---|
+| 想找其他项目里的实现 | 在配置的项目目录中检索代码、文档和手工笔记，用 SQLite FTS5、BM25 和查询词覆盖率排序。 |
+| 正在 Git worktree 里改代码 | 主仓库在监听范围内时，优先返回当前工作区的强匹配，排除主仓库的旧副本，再补其他项目的结果。 |
+| 只记得中文功能名 | 对部分纯中文查询补英文词，例如“字幕”会补充 `subtitle srt transcribe`。核实正文时仍使用原查询。 |
+| 需要判断结果是否可用 | 查询时重新读取磁盘文件并标记可信度。JSON 结果可提供命中片段和正文覆盖率。 |
 
-## 安装与首次运行
+本仓库独立维护，**默认分支和日常开发分支为 `develop`**。`main` 保存历史上游代码，已归档分支可在 [标签列表](https://github.com/zhaomo08/heimdall/tags) 中按 `archive/` 查找。
 
-需要 **Node.js ≥ 22.5**（包含 `node:sqlite`）、Python 3 和 Bash。符号提取额外依赖 tree-sitter；SQLite CLI/MCP 的运行不需要安装 npm 依赖。
+## 从源码运行
+
+准备带 `node:sqlite` 的 Node.js、Python 3、Bash 和 Git。建议使用 Node.js 22.13 或更高版本。SQLite CLI 和 MCP 只依赖本地运行环境，无需安装 npm 依赖、下载模型或配置 API 密钥。
 
 ```bash
 git clone --branch develop https://github.com/zhaomo08/heimdall.git ~/AI/heimdall
 cd ~/AI/heimdall
-
 mkdir -p ~/.local/bin ~/.heimdall
 ln -s "$PWD/bin/heimdall.js" ~/.local/bin/heimdall
-ln -s "$PWD/bin/graft-lite.mjs" ~/.local/bin/graft
 export PATH="$HOME/.local/bin:$PATH"
-export GRAFT="$HOME/.local/bin/graft"
 ```
 
-上面的软链命令适用于首次安装；若目标已存在，先核实其用途再调整。`graft` 在这里指向本仓库的兼容 CLI `graft-lite.mjs`。
+软链命令用于首次安装。已有同名命令时先用 `command -v heimdall` 确认路径。SQLite 搜索默认使用仓库内的 `bin/graft-lite.mjs`，如已设置 `GRAFT`，请指向该兼容程序的绝对路径。
 
-创建 `~/.heimdall/config.json`；已有配置时合并所需字段，保留原有内容：
+在 `~/.heimdall/config.json` 中配置项目目录。已有配置时合并所需字段。请显式选择 `sqlite`，历史配置缺少后端字段时会回落到 `graft`。环境变量 `HEIMDALL_BACKEND` 优先于配置文件。
 
 ```json
 {
@@ -69,85 +51,55 @@ export GRAFT="$HOME/.local/bin/graft"
 }
 ```
 
-把 `roots` 改为自己的项目目录，把第三方源码、缓存与应用运行时数据加入 `exclude`。首次运行 `heimdall init` 会在新配置中写入 `backend: "sqlite"`。手动配置请加上此字段，历史配置缺少该字段时沿用 graft。也可用环境变量 `HEIMDALL_BACKEND=sqlite` 覆盖。
+把 `roots` 换成自己的源码目录，将大型第三方仓库、缓存和运行时数据加入 `exclude`。首次扫描后先执行一次查询，再启动持续监听。
 
 ```bash
-# 首次扫描，完成后退出
 heimdall daemon --once --scan
-
-# 常驻监听：在独立终端运行，或交由进程管理器托管
+heimdall search "reconcilePath" --scope heimdall
+heimdall doctor
 heimdall daemon
 ```
 
-macOS 可使用 launchd，Linux 可使用 systemd 托管常驻命令。服务需要使用 Node 的绝对路径，并设置可用的 Python 路径与 `GRAFT` 环境变量；上述命令不会自动安装常驻服务。
+最后一条命令会占用当前终端。常驻运行可以交给 macOS launchd 或 Linux systemd。服务应使用 Node 的绝对路径，并能找到 Python 3。已有常驻进程时，先通过进程管理器停止它再执行全量扫描。
 
-开发依赖可用 `npm ci --ignore-scripts` 安装。包元数据指向独立维护仓库，安装后由使用者显式执行初始化。
-
-### 可选：启用符号级索引
+<details>
+<summary>可选的符号和关系提取</summary>
 
 ```bash
 python3 -m venv ~/.heimdall/venv
-~/.heimdall/venv/bin/pip install tree_sitter \
-  tree_sitter_python tree_sitter_javascript tree_sitter_typescript tree_sitter_java
-
+~/.heimdall/venv/bin/pip install tree_sitter tree_sitter_python \
+  tree_sitter_javascript tree_sitter_typescript tree_sitter_java
 heimdall depth ~/AI/heimdall/bin/heimdall.js
 ```
 
-深度依次为 `path` → `file` → `symbol` → `graph`，`max` 根据本机能力选择。语法包按需安装；支持某一种语言不代表所有语言都可提取符号。当前提取器中的 Go、Rust 按文件级处理。
+深度依次为 `path`、`file`、`symbol`、`graph`。`max` 根据本机能力选择。缺少相应语言的语法包时按文件检索，Go 和 Rust 当前也按文件处理。
 
-## 常用命令
+</details>
+
+## 检索与可信度
+
+`--workspace` 只查当前 Git 工作区，包含已跟踪文件和未被 Git 忽略的新文件。工作区即时读取正文，遵守凭证及主仓库排除规则，跳过符号链接、二进制和超过 256 KiB 的文件。耗时随文件数增长。普通跨库检索使用持久索引。
+
+| 标记 | 如何使用 |
+|---|---|
+| `STRONG` | 磁盘正文覆盖至少一半的有效查询词，可据此定位阅读。实现是否正确仍需测试。 |
+| `WEAK` | 正文覆盖较少或无法核实，打开文件检查。 |
+| `STALE` | 路径失效，跳过该结果。 |
+| `NOPATH` | 没有文件锚点，常见于手工笔记。 |
 
 ```bash
-# 用具体词查已有实现；中文概念同时带英文词，通常更容易召回
-heimdall search "中文 分词 全文检索 tokenizer bigram fts5" -n 6
-heimdall search "single writer lock" --scope heimdall
-
-# 录入可复用结论（无文件锚点的笔记）
 heimdall insert --title "重试策略" \
   --body "重试前先核实上次操作的回执，避免重复提交。" \
   --keywords retry,idempotency
-
-# 编辑后提示索引器检查该路径
 heimdall hint "$PWD/README.md"
-
-# 运行健康检查与只读漂移检查
-heimdall doctor
 heimdall verify --json
 ```
 
-| 标记 | 含义 |
-|---|---|
-| `STRONG` | 路径存在，且文件正文对查询词的覆盖率达到核实阈值；可定位阅读，不等于实现已通过正确性验证 |
-| `WEAK` | 匹配较弱或正文未能核实，需要进一步检查 |
-| `REBUILT` | 失效锚点已重新定位 |
-| `STALE` / `REMOVED` | 路径失效，应忽略该结果 |
-| `NOPATH` | 手工笔记等没有文件锚点的条目 |
-
-纯中文查询会按内置术语表补充英文关键词，例如“字幕”补充 `subtitle srt transcribe`。可信度按用户原词回磁盘核实。设置 `KB_QUERY_EXPANSION=0` 可在同一索引上对比效果。
-
-## 工作区检索、诊断与恢复
-
-在已监听主仓库的 Git worktree 中，普通 SQLite 搜索先展示当前分支正文核实的命中，再补其他项目。输出标明工作区路径和分支。使用 `heimdall search "查询词" --workspace --json` 可以只查当前 checkout。工作区查询即时读取 Git 跟踪文件和未忽略的新文件，遵守凭证和主仓库排除规则，跳过符号链接、二进制和超过 256 KiB 的文件。耗时随工作区文件数增长。
-
-`heimdall doctor` 对 SQLite 运行查询冒烟和漂移检查。使用 `heimdall verify --json` 查看漂移路径、排队时间和 reconciler 上次记录的审计与错误。旧 daemon 没有状态记录时该字段为 null。
-
-```bash
-snapshot=$(heimdall backup) && heimdall restore "$snapshot" "$HOME/heimdall-restore-check"
-HOME="$HOME/heimdall-restore-check" HEIMDALL_BACKEND=sqlite GRAFT_DB="$HOME/heimdall-restore-check/.graft/graft.db" heimdall search "已知笔记标题"
-```
-
-`backup` 把 journal 与 FTS 库写入 `~/.heimdall/backups/snapshot-*`，使用 SQLite 备份接口和完整性检查。常驻服务在两批任务之间处理备份请求，升级后需要先让常驻进程加载新版。服务停止时 CLI 自行持锁。恢复目标必须是全新目录，包含两份数据库。根目录配置与源码仍由原机器管理。建议保留最近 7 份通过恢复验证的快照，另存一份到备份盘；当前保留与异机复制由使用者管理。
+`hint` 提醒索引器重新检查文件。文件监听、编辑提示和定期审计由同一个 reconciler 处理。`doctor` 会检查检索链路和索引漂移。`verify --json` 列出漂移路径、排队数量、最早队列记录的等待时间，以及最近记录的审计和错误。服务升级后首次启动才会生成审计状态文件。
 
 ## 接入编程助手
 
-通用 MCP stdio 入口：
-
-```bash
-HEIMDALL_BACKEND=sqlite GRAFT="$HOME/.local/bin/graft" \
-  node ~/AI/heimdall/bin/heimdall.js mcp
-```
-
-在支持 MCP 的客户端中使用以下服务器条目；将路径替换为本机的**绝对路径**：
+可以直接调用 CLI，也可以在支持 MCP stdio 的客户端中注册以下服务。将示例中的两个绝对路径换成本机路径。
 
 ```json
 {
@@ -155,65 +107,59 @@ HEIMDALL_BACKEND=sqlite GRAFT="$HOME/.local/bin/graft" \
     "heimdall": {
       "command": "/absolute/path/to/node",
       "args": ["/absolute/path/to/heimdall/bin/heimdall.js", "mcp"],
-      "env": {
-        "HEIMDALL_BACKEND": "sqlite",
-        "GRAFT": "/absolute/path/to/.local/bin/graft"
-      }
+      "env": { "HEIMDALL_BACKEND": "sqlite" }
     }
   }
 }
 ```
 
-| 工具 | 参数与作用 |
+| 工具 | 参数与用途 |
 |---|---|
-| `kb_search` | `query`、可选 `n`：检索并核实结果，SQLite 可传 `scope` 限制路径和 `json: true` 读取含匹配片段、正文覆盖率的 JSON 文本 |
-| `kb_insert` | `title`、`body`、可选逗号分隔的 `keywords`：录入笔记 |
-| `kb_sync` | 无参数：请求索引收敛；已有 daemon 时提示由它持续处理 |
+| `kb_search` | 传入 `query`，可用 `n` 控制数量、`scope` 限制路径，传 `json: true` 获取 JSON 文本。 |
+| `kb_insert` | 传入 `title`、`body` 和可选的逗号分隔 `keywords`，保存笔记。 |
+| `kb_sync` | 请求索引收敛。常驻服务持锁时由它继续处理。 |
 
-Claude Code 在 `~/.claude.json` 注册 MCP；Codex 使用 `~/.codex/config.toml` 的 MCP 配置格式。仓库保留 `heimdall init --harness ...` 的适配器，但其中部分仍沿用上游安装路径与配置约定，需核实生成结果。CLI、MCP 和编辑后的 hint hook 可以分别接入；本机接线细节见 [开发与运维手册](develop.md)。
+工作区识别使用调用进程的当前目录。需要指定工作区时，在相应目录运行 CLI。Claude Code 可以在 `~/.claude.json` 中注册 MCP，Codex 使用 `~/.codex/config.toml` 的配置格式。
 
-## 配置与数据
+## 备份与恢复演练
 
-| 位置 | 用途 |
+`~/.heimdall/journal.db` 保存文件状态和节点归属，`~/.graft/graft.db` 同时保存全文索引和手工笔记。重新扫描源码只能恢复文件相关内容。数据库以明文存储，凭证路径过滤无法识别源码中的所有硬编码密钥。
+
+```bash
+snapshot=$(heimdall backup) && heimdall restore "$snapshot" "$HOME/heimdall-restore-check"
+```
+
+备份使用 SQLite 在线备份接口并检查两库完整性，输出到 `~/.heimdall/backups/snapshot-*`。新版常驻进程在两批任务之间处理请求，服务停止时由 CLI 持锁执行。升级时请让常驻进程加载新版后再使用此命令。
+
+恢复目标必须是全新目录，包含两份数据库。项目源码和 `config.json` 需另行保管。可在工作区之外用恢复副本查找一条已知笔记。
+
+```bash
+(
+  cd "$HOME/heimdall-restore-check" || exit 1
+  HOME="$PWD" HEIMDALL_BACKEND=sqlite GRAFT_DB="$PWD/.graft/graft.db" \
+    heimdall search "重试策略"
+)
+```
+
+## 开发与验证
+
+| 模块 | 入口 |
 |---|---|
-| `~/.heimdall/config.json` | 后端、索引根目录、排除列表 |
-| `~/.heimdall/journal.db` | 路径、节点归属、关系和收敛状态 |
-| `~/.heimdall/hints.jsonl` | 待检查路径的提示队列 |
-| `~/.heimdall/reconciler.lock` | 单写者锁 |
-| `~/.graft/graft.db` | FTS5 检索索引及手工笔记；历史路径名不代表在运行 Graft daemon |
-
-`GRAFT_DB` 可覆盖检索数据库路径。调整 `exclude` 后重启 reconciler，启动时会撤出被排除的旧条目。索引数据库是明文文件；内置凭证路径排除不能识别源码中所有硬编码敏感内容。备份使用 SQLite 备份接口，避免在运行中直接复制或删除数据库文件。
-
-排序可调项：`KB_ARTIFACT_PENALTY` 默认 `0.3`（设为 `1` 关闭产物降权）；`KB_W_CONTENT` 默认 `1`（调整正文与路径命中的相对权重）。修改前后应在同一索引快照上评测。
-
-## 代码与验证
-
-| 路径 | 职责 |
-|---|---|
-| `bin/heimdall.js` / `bin/lib/cli-main.mjs` | CLI 入口与分派 |
-| `bin/heimdall-reconciler.mjs` | 文件监听、hint 消费与审计 |
-| `bin/lib/journal.mjs` / `reconcile.mjs` | 权威状态与收敛逻辑 |
-| `bin/lib/kb-store.mjs` / `bin/graft-lite.mjs` | SQLite FTS5 存储与兼容 CLI |
-| `bin/kb-search.sh` / `bin/kb_search_verify.py` | 检索与磁盘核实 |
-| `bin/lib/mcp-server.mjs` | MCP stdio 服务 |
-| `bin/lib/extract.mjs` / `heimdall_extract.py` | 文件与符号提取 |
-| `eval/` / `scripts/eval-search.mjs` | 检索质量评测 |
-| `tests/` | 功能与不变量测试 |
+| CLI 与 MCP | [cli-main.mjs](bin/lib/cli-main.mjs) · [mcp-server.mjs](bin/lib/mcp-server.mjs) |
+| 增量索引 | [reconciler](bin/heimdall-reconciler.mjs) · [journal](bin/lib/journal.mjs) · [reconcile](bin/lib/reconcile.mjs) |
+| 检索 | [SQLite 存储](bin/lib/kb-store.mjs) · [工作区查询](bin/lib/workspace-search.mjs) · [术语表](bin/lib/query-expansion.mjs) · [磁盘核实](bin/kb_search_verify.py) |
+| 运维 | [备份与恢复](bin/lib/snapshot.mjs) · [维护手册](develop.md) |
 
 ```bash
 npm run test:sqlite
-node --test tests/
 node scripts/eval-search.mjs -v
-
-# 可选：扩展的 TypeScript 检查
-npm install --ignore-scripts
-./node_modules/.bin/tsc --noEmit -p tsconfig.json
+KB_QUERY_EXPANSION=0 node scripts/eval-search.mjs -v
 ```
 
-评测集使用维护者本机项目路径，换机器需要先调整 gold 路径，不能把历史指标当成通用基准。仓库仍包含依赖上游语义层环境的测试；缺少 `sqlite_vec` 时，完整测试集可能有相关失败，需与 SQLite 后端回归分开判断。
+评测集使用维护者本机项目路径，换机器需要调整 [预期命中路径](eval/search-queries.json)。建议用同一份索引快照比较两次结果。可用 `KB_ARTIFACT_PENALTY` 调整测试和数据文件降权，默认值为 `0.3`，设为 `1` 关闭。正文权重 `KB_W_CONTENT` 默认为 `1`。
+
+完整测试用 `node --test tests/`，部分历史后端测试需要支持加载扩展的 Python SQLite 环境和 `sqlite-vec`。检查 TypeScript 扩展前运行 `npm ci --ignore-scripts`，再运行 `npm run typecheck`。
 
 ## 来源与许可证
 
-基于 Arihant Deva 的 Heimdall 二次开发，当前维护仓库为 [zhaomo08/heimdall](https://github.com/zhaomo08/heimdall)，开发与默认展示分支为 `develop`。保留原上游代码与提交历史，SQLite 检索路径由本仓库维护。
-
-项目遵循 [MIT 许可证](LICENSE)。`vendor/` 中第三方组件的许可见各自目录。
+本项目基于 Arihant Deva 的 Heimdall 0.12.4 继续开发，由 [zhaomo08/heimdall](https://github.com/zhaomo08/heimdall) 独立维护。保留原始提交历史和版权声明。项目采用 [MIT 许可证](LICENSE)，`vendor/` 中的第三方组件遵循各自的许可证。
