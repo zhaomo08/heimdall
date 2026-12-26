@@ -183,6 +183,10 @@ snapshot=$(heimdall backup) && heimdall restore "$snapshot" "$HOME/heimdall-rest
 
 ## 开发与验证
 
+日常集成分支为 `develop`。向 `develop`、`main` 推送或发起 PR 会在 Linux 和 macOS 上执行隔离回归。用 `heimdall version --json` 核对实际 CLI 根目录、包版本和 Git 提交。非 Git 安装的提交为 null。命令显示磁盘上的入口版本，常驻索引进程需要单独通过进程管理器重启并运行 `heimdall verify --json`。
+
+联动检查可从 Memmy 仓库执行 `node scripts/eval-recall.mjs --heimdall /path/to/heimdall-worktree`。普通输入由 Memmy 本地筛选，明确的代码请求仍并行调用 `heimdall context`。用 `MEMMY_HEIMDALL=0` 可在客户端关闭代码联动。
+
 | 模块 | 入口 |
 |---|---|
 | CLI 与 MCP | [cli-main.mjs](bin/lib/cli-main.mjs) · [mcp-server.mjs](bin/lib/mcp-server.mjs) |

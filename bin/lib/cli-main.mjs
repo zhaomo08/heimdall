@@ -10,6 +10,7 @@ const ROOT = dirname(dirname(HERE)); // repo root
 const BIN = (n) => join(ROOT, "bin", n);
 const USAGE = `usage: heimdall <command>
 
+  version [--json]                                            显示包版本与本机运行目录的 Git 提交
   init [--harness pi|claude-code|codex|cursor|opencode|gemini-cli|deepseek|all]   configure backend + harness hooks
   setup [--model ID | --model-path F] [--threads N] [--instances N]      hardware-fit graft config + daemon
         [--accel auto|metal|cuda|cpu] [--graftd PATH] [--skip-daemon] [--detect-only]
@@ -568,6 +569,21 @@ async function runHint(args) {
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   switch (cmd) {
+    case "--version":
+    case "version": {
+      if (checkFlags(cmd, rest, ["--json"])) return 2;
+      const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+      // npm 安装目录可能位于别的项目内，不借用宿主项目的提交号。
+      const env = { ...process.env };
+      delete env.GIT_DIR;
+      delete env.GIT_WORK_TREE;
+      const rev = existsSync(join(ROOT, ".git"))
+        ? spawnSync("git", ["rev-parse", "--verify", "HEAD"], { cwd: ROOT, env, encoding: "utf8" }) : null;
+      const commit = rev?.status === 0 ? rev.stdout.trim() : null;
+      console.log(rest.includes("--json") ? JSON.stringify({ version, commit, root: ROOT })
+        : [version, commit?.slice(0, 12)].filter(Boolean).join(" "));
+      return 0;
+    }
     case "backup": case "restore": return (await import("./snapshot.mjs")).runSnapshot(cmd, rest);
     case "init": return runInit(rest);
     case "setup": return (await import("./setup.mjs")).runSetup(rest);

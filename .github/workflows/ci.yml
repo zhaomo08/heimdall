@@ -5,8 +5,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [develop, main]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -21,21 +24,23 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # L2/L3 extraction tests self-skip without a tree-sitter python, and the
-      # packed-tarball extraction smoke test is only meaningful if it actually
-      # runs — so give CI the parser the bridge needs rather than letting those
-      # assertions silently skip. HEIMDALL_PYTHON is the documented override.
-      - name: tree-sitter python for L2/L3 tests
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安装符号提取和 SQLite 测试依赖
         run: |
-          python3 -m venv "$RUNNER_TEMP/ts-py"
-          "$RUNNER_TEMP/ts-py/bin/pip" install --quiet --upgrade pip tree-sitter tree-sitter-python
-          echo "HEIMDALL_PYTHON=$RUNNER_TEMP/ts-py/bin/python3" >> "$GITHUB_ENV"
-      # CI has no need for a graftd build (tests gate on a usable binary and
-      # skip when absent); skip the postinstall llama.cpp/graftd build to keep
-      # installs fast and output clean.
-      - run: HEIMDALL_NO_BUILD=1 npm ci || npm install
-      - run: npm test
+          python3 -m pip install tree-sitter==0.27.0 tree-sitter-python==0.25.0 sqlite-vec==0.1.9
+          echo "HEIMDALL_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
+      - run: npm ci --ignore-scripts
+      - name: 隔离 HOME 执行回归
+        run: |
+          export HOME="$RUNNER_TEMP/heim-test-home"
+          mkdir -p "$HOME"
+          node bin/heimdall.js verify --json
+          node --test --test-concurrency=4 tests/
       - run: npm run typecheck

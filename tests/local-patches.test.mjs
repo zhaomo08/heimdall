@@ -168,3 +168,14 @@ test("sqlite 检索输出：单分数、路径不重复，且不再逐条 spawn 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("版本取自 CLI 所在仓库，与调用目录无关", () => {
+  const cli = join(REPO, "bin/heimdall.js");
+  const info = JSON.parse(execFileSync(process.execPath, [cli, "version", "--json"], {
+    cwd: tmpdir(), encoding: "utf8", env: { ...process.env, GIT_DIR: "/no/repo" }
+  }));
+  assert.equal(info.root, REPO);
+  assert.match(info.version, /^\d+\.\d+\.\d+/);
+  const rev = execFileSync("git", ["-C", REPO, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  assert.equal(info.commit, rev);
+});
