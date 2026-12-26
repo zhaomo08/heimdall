@@ -79,6 +79,13 @@ test("长文件末尾的函数能定位，其他函数中的原词不能提升�
   assert.equal((await search("",[{title:path,keywords:["file"]}]))[0].anchor.symbol,"fetchUser");
   assert.equal((await build()).encoded,0);
   assert.ok(!readFileSync(opts.cache).includes("SAMPLE_BODY"));
+  // 旧解析器可能把字节偏移写成行号。文件哈希相同也必须修复坐标。
+  const cache = new DatabaseSync(opts.cache);
+  try { cache.prepare("UPDATE functions SET line=?,endLine=? WHERE path=?").run(12345,12346,path); }
+  finally { cache.close(); }
+  assert.equal((await build()).encoded,0);
+  const restored = (await search())[0].anchor;
+  assert.deepEqual([restored.line,restored.endLine],[3,3]);
   writeFileSync(path,"\n"+text);
   assert.deepEqual(await search(),[]);
   assert.equal(verify(hit,"fetchUser").line,undefined);

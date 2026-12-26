@@ -33,7 +33,7 @@ export function createFunctionWriter(db, encode) {
   db.exec(`CREATE TABLE IF NOT EXISTS functions(
     path TEXT, id TEXT, hash TEXT, start INTEGER, end INTEGER, symbol TEXT,
     line INTEGER, endLine INTEGER, digest TEXT, vec BLOB, PRIMARY KEY(path,start))`);
-  const rows = db.prepare("SELECT start,end,symbol,digest,vec,hash,id FROM functions WHERE path=? ORDER BY start");
+  const rows = db.prepare("SELECT start,end,line,endLine,symbol,digest,vec,hash,id FROM functions WHERE path=? ORDER BY start");
   const remove = db.prepare("DELETE FROM functions WHERE path=?");
   const put = db.prepare("INSERT INTO functions VALUES(?,?,?,?,?,?,?,?,?,?)");
   const stats = { functions: 0, fileOnly: 0, unsupported: 0, encoded: 0, reusedVectors: 0 };
@@ -53,7 +53,9 @@ export function createFunctionWriter(db, encode) {
       }
       const old = rows.all(path);
       if (old.length === parts.length && old.every((r, i) =>
-          r.hash === hash && r.id === id && r.start === parts[i].start && r.symbol === parts[i].symbol && r.end === parts[i].end)) {
+          r.hash === hash && r.id === id && r.symbol === parts[i].symbol &&
+          r.start === parts[i].start && r.end === parts[i].end &&
+          r.line === parts[i].line && r.endLine === parts[i].endLine)) {
         stats.reusedVectors += parts.length;
         continue;
       }
