@@ -203,7 +203,7 @@ KB_QUERY_EXPANSION=0 node scripts/eval-search.mjs -v
 
 评测集使用维护者本机项目路径，换机器需要调整 [预期命中路径](eval/search-queries.json)。建议用同一份索引快照比较两次结果。可用 `KB_ARTIFACT_PENALTY` 调整测试和数据文件降权，默认值为 `0.3`，设为 `1` 关闭。正文权重 `KB_W_CONTENT` 默认为 `1`。
 
-完整测试用 `node --test tests/`，部分历史后端测试需要支持加载扩展的 Python SQLite 环境和 `sqlite-vec`。检查 TypeScript 扩展前运行 `npm ci --ignore-scripts`，再运行 `npm run typecheck`。
+完整测试用 `npm test`，部分历史后端测试需要支持加载扩展的 Python SQLite 环境和 `sqlite-vec`。检查 TypeScript 扩展前运行 `npm ci --ignore-scripts`，再运行 `npm run typecheck`。
 
 ## 来源与许可证
 

@@ -42,5 +42,5 @@ jobs:
           export HOME="$RUNNER_TEMP/heim-test-home"
           mkdir -p "$HOME"
           node bin/heimdall.js verify --json
-          node --test --test-concurrency=4 tests/
+          npm test
       - run: npm run typecheck

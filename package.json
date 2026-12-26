@@ -62,7 +62,7 @@
   },
   "type": "module",
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test --test-concurrency=4 tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "test:sqlite": "node --test tests/graft-lite.test.mjs tests/local-patches.test.mjs tests/mcp-server.test.mjs tests/local-maintenance.test.mjs"
   },
