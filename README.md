@@ -15,7 +15,7 @@ heimdall search "single writer lock" --scope heimdall --json -n 3
 |---|---|
 | 想找其他项目里的实现 | 在配置的项目目录中检索代码、文档和手工笔记，用 SQLite FTS5、BM25 和查询词覆盖率排序。 |
 | 正在 Git worktree 里改代码 | 主仓库在监听范围内时，优先返回当前工作区的强匹配，排除主仓库的旧副本，再补其他项目的结果。 |
-| 只记得中文功能名 | 对部分纯中文查询补英文词，例如“字幕”会补充 `subtitle srt transcribe`。核实正文时仍使用原查询。 |
+| 只记得中文功能名 | 用常见开发术语匹配英文标识符，支持纯中文和中英文连写。正文核实仍使用原查询。 |
 | 需要判断结果是否可用 | 查询时重新读取磁盘文件并标记可信度。JSON 结果可提供命中片段和正文覆盖率。 |
 
 本仓库独立维护，**默认分支和日常开发分支为 `develop`**。`main` 保存历史上游代码，已归档分支可在 [标签列表](https://github.com/zhaomo08/heimdall/tags) 中按 `archive/` 查找。
@@ -78,6 +78,16 @@ heimdall depth ~/AI/heimdall/bin/heimdall.js
 
 ## 检索与可信度
 
+SQLite 检索根据[术语表](bin/lib/query-expansion.mjs)组合动作、对象和英文限定词。例如“获取用户资料”可以找到 `fetchUserProfileById` 和 `get_user_info_by_id`，“Redis连接池”可以匹配 `RedisConnectionPool`。每次最多补充 20 个词形，复合词支持前缀匹配。已有索引可直接使用。未覆盖的领域术语仍建议补充具体英文关键词。
+
+```bash
+heimdall search "Redis连接池" --json
+heimdall search "获取用户资料" --workspace --json
+KB_QUERY_EXPANSION=0 heimdall search "获取用户资料" --json
+```
+
+只有扩展词命中时，JSON 的 `snippet` 可显示磁盘上的英文实现片段，判定仍为 `WEAK`。文件名和扩展词只影响排名，Memmy 前置 Hook 仍只接收 `STRONG`。
+
 `--workspace` 只查当前 Git 工作区，包含已跟踪文件和未被 Git 忽略的新文件。工作区即时读取正文，遵守凭证及主仓库排除规则，跳过符号链接、二进制和超过 256 KiB 的文件。耗时随文件数增长。普通跨库检索沿用持久索引的排名，额外核对当前分支与主目录的差异和未跟踪文件。
 
 | 标记 | 如何使用 |
@@ -123,7 +133,9 @@ HEIMDALL_VECTOR_MODEL=bge-small-zh HEIMDALL_VECTOR=1 heimdall search "主仓库�
 node scripts/eval-zh.mjs
 ```
 
-评测脚本在临时 HOME 内只索引本仓库 bin/lib，逐次运行 [16 条中文查询](eval/context-zh.json)，输出首位、前三、前三内强匹配命中和中位耗时。模型错误会终止评测。普通检索仍允许回退。当前样本中，词法、MiniLM 融合、BGE 融合分别有 4、5、7 条进入前三，三者的强匹配均只有 1 条。仅供在本仓库重测，前置 Hook 维持原来的强匹配门槛。
+评测脚本在临时 HOME 内只索引本仓库 bin/lib，逐次运行 [16 条中文查询](eval/context-zh.json)，输出首位、前三、前三内强匹配命中和中位耗时。模型错误会终止评测。普通检索仍允许回退。
+
+固定 `7046a69` 的源码和索引后，改进前后词法前三命中从 4/16 提高到 12/16，首位从 4/16 提高到 11/16，强匹配保持 1/16。对更新后的 bin/lib 重新建测试索引，词法、MiniLM 融合、BGE 融合分别有 12、12、10 条进入前三。这组查询用于开发调试，结果仅代表这个样本。
 
 ## 接入编程助手
 

@@ -3,8 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { homedir } from "node:os";
 import { skipPath } from "./reconcile.mjs";
-import { queryTokens, retrievalPenalty } from "./kb-store.mjs";
-import { expandQuery } from "./query-expansion.mjs";
+import { identifierBoost, lexicalQuery, retrievalPenalty } from "./kb-store.mjs";
 
 function git(...args) {
   return execFileSync("git", args, {
@@ -46,8 +45,9 @@ function readSource(path) {
 
 export function workspaceSearch(query, limit, scope, view = checkout(), globalHits = null) {
   const { root, primary, branch } = view;
-  const tokens = queryTokens(query);
-  const expanded = queryTokens(expandQuery(query));
+  const { original: tokens, aliases, prefixes } = lexicalQuery(query);
+  // 扩展词仅含字母、数字和下划线。简单词要求边界，避免 lock 匹配 clock。
+  const patterns = aliases.map(t => new RegExp(`(?:^|[^a-z0-9])${t}${prefixes.has(t) ? "" : "(?![a-z0-9])"}`));
   const changes = globalHits ? changedFiles(view) : new Set(
     git("-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
   );
@@ -83,14 +83,17 @@ export function workspaceSearch(query, limit, scope, view = checkout(), globalHi
     if (!text) continue;
     const body = text.toLowerCase();
     const matched = tokens.filter(t => body.includes(t));
-    const terms = expanded.filter(t => body.includes(t));
-    if (!terms.length) continue;
+    const extra = patterns.filter((pattern, i) => body.includes(aliases[i]) && pattern.test(body));
+    if (!matched.length && !extra.length) continue;
     const lines = text.split(/\r?\n/);
-    const line = lines.findIndex(s => terms.some(t => s.toLowerCase().includes(t)));
+    const line = lines.findIndex(s => matched.length ? matched.some(t => s.toLowerCase().includes(t))
+      : extra.some(pattern => pattern.test(s.toLowerCase())));
     const coverage = matched.length / tokens.length;
     const hit = { path, line: line + 1, snippet: lines[line].trim().slice(0, 160), matched,
       contentCoverage: coverage, verdict: coverage >= 0.5 ? "STRONG" : "WEAK" };
-    fresh.push({ hit, weight: (coverage + terms.length / expanded.length) * retrievalPenalty(path, query) });
+    const expandedCoverage = (matched.length + extra.length) / (tokens.length + aliases.length);
+    fresh.push({ hit, weight: (coverage + expandedCoverage) * retrievalPenalty(path, query)
+      * identifierBoost(path, aliases) });
   }
   fresh.sort((a,b) => b.weight - a.weight || a.hit.path.localeCompare(b.hit.path));
   // 只提升一个高置信变更，同等覆盖率优先本地。保留覆盖更完整的全局结果。

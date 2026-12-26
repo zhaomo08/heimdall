@@ -163,7 +163,18 @@ def handle_stale(id_hex, title, path, body):
         return "STALE", path
 
 
-def content_evidence(path, query_tokens):
+def identifier_pattern(aliases):
+    if not isinstance(aliases, list):
+        return None
+    words = [a for a in aliases[:20] if isinstance(a, str) and re.fullmatch(r"[a-z0-9_]{2,64}", a)]
+    if not words:
+        return None
+    compounds = {w.replace("_", "") for w in words if "_" in w}
+    patterns = [w if "_" in w or w in compounds else w + r"(?![a-z0-9])" for w in words]
+    return re.compile(r"(?<![a-z0-9])(?:" + "|".join(patterns) + ")", re.I | re.ASCII)
+
+
+def content_evidence(path, query_tokens, alias_pattern=None):
     """Lexical coverage of query tokens against the anchored file's content.
     None = cannot read (binary/missing/oversized) -> fall back to path+body
     verdict only. Caps read at 256KB."""
@@ -177,7 +188,11 @@ def content_evidence(path, query_tokens):
         if b"\x00" in raw[:1024]:
             return None, None
         text = raw.decode("utf-8", errors="replace")
-        snippet = next((line.strip()[:160] for line in text.splitlines() if any(t in line.lower() for t in query_tokens)), None)
+        lines = text.splitlines()
+        snippet = next((line.strip()[:160] for line in lines if any(t in line.lower() for t in query_tokens)), None)
+        # 仅用磁盘上仍存在的英文标识符补全定位片段。扩展词永远不计入覆盖率。
+        if not snippet and alias_pattern:
+            snippet = next((line.strip()[:160] for line in lines if alias_pattern.search(line)), None)
         text = text.lower()
         return sum(1 for t in query_tokens if t in text) / len(query_tokens), snippet
     except OSError:
@@ -191,7 +206,7 @@ def main():
     except Exception:
         if sys.argv[1] == "-":
             raise
-        res = []
+        r_, res = {}, []
     label = sys.argv[2]
     scope = sys.argv[3]
     try:
@@ -201,6 +216,7 @@ def main():
     query = sys.argv[5] if len(sys.argv) > 5 else ""
     json_output = sys.argv[6:7] == ["json"]
     qt = toks(query)
+    alias_pattern = identifier_pattern(r_.get("aliases"))
 
     if scope:
         res = [r for r in res if scope.lower() in ((r.get("title") or "") + " " + (r.get("body") or "")).lower()]
@@ -232,7 +248,7 @@ def main():
         path = alive[0] if alive else (paths[0] if paths else "")
         snippet = None
         if alive:
-            cs, snippet = content_evidence(path, qt)
+            cs, snippet = content_evidence(path, qt, alias_pattern)
             eff = cs if cs is not None else cov
             # 0.5 threshold: heuristic, uncalibrated — half the query tokens must
             # appear in file content. Tune only with a labeled hit set.

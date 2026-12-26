@@ -3,6 +3,7 @@
 // 替代 NanoNets/Graft：不用编译 C++、不用下 gguf 模型、不用 daemon。
 // 显式开启向量模式后按文件排名融合，缓存缺失时仍可词法检索。
 import { openStore } from "./lib/kb-store.mjs";
+import { identifierTerms } from "./lib/query-expansion.mjs";
 
 const store = openStore();
 const out = (o) => console.log(JSON.stringify(o, null, 2)); // 空格格式匹配 kb-search.sh 的 '"status": 0' 检查
@@ -41,7 +42,8 @@ switch (cmd) {
         console.error("向量召回不可用，保留词法结果", error.message);
       }
     }
-    out({ status: 0, result: { results } });
+    const aliases = identifierTerms(positional[0]);
+    out({ status: 0, result: { results, ...(aliases.length ? { aliases } : {}) } });
     break;
   }
   case "explore": {
