@@ -1,0 +1,18 @@
+[
+  ["如何接入不同编程助手", "adapters.mjs"],
+  ["编辑后的文件排队等待处理", "hints.mjs"],
+  ["获取邮件内容", "ingest-email.mjs"],
+  ["监听目录对应的解析深度", "depth.mjs"],
+  ["并发写入时如何防止多个进程同时运行", "lock.mjs"],
+  ["从备份恢复数据库", "snapshot.mjs"],
+  ["按中文分词并对搜索结果打分", "kb-store.mjs"],
+  ["主仓库与工作区的差异文件", "workspace-search.mjs"],
+  ["补丁中被移动和删除的文件", "edit-events.mjs"],
+  ["代码向量索引与查询融合", "vector-search.mjs"],
+  ["处理文件变化并核对磁盘状态", "reconcile.mjs"],
+  ["为编程助手提供已核实路径", "code-context.mjs"],
+  ["扩展中文检索词的英文同义词", "query-expansion.mjs"],
+  ["如何记录待解决的图关系", "journal.mjs"],
+  ["从文件中抽取函数和类定义", "extract.mjs"],
+  ["后端选择的优先级", "backend.mjs"]
+]

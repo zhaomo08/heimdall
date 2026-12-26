@@ -11,12 +11,13 @@ import { Lock } from "./lock.mjs";
 import { dbPath } from "./kb-store.mjs";
 import { expandQuery } from "./query-expansion.mjs";
 
-const MODEL = "Xenova/all-MiniLM-L6-v2";
-const cachePath = () => join(homedir(), ".heimdall", "code-minilm-q8-v1.db");
+const zh = process.env.HEIMDALL_VECTOR_MODEL === "bge-small-zh";
+const MODEL = zh ? "Xenova/bge-small-zh-v1.5" : "Xenova/all-MiniLM-L6-v2";
+const cachePath = () => join(homedir(), ".heimdall", zh ? "code-bge-small-zh-v1.5-q8.db" : "code-minilm-q8-v1.db");
 
 async function localEmbedder() {
   const base = process.env.HEIMDALL_MEMMY_ROOT || join(homedir(), "AI/memmy-agent");
-  const models = process.env.HEIMDALL_MODELS || join(homedir(), ".memmy/memory-service/model-cache");
+  const models = process.env.HEIMDALL_MODELS || join(homedir(), zh ? ".heimdall/models" : ".memmy/memory-service/model-cache");
   if (!isAbsolute(base) || !isAbsolute(models) ||
       !existsSync(join(models, MODEL, "onnx/model_quantized.onnx"))) throw Error("本机未安装向量模型");
   const require = createRequire(join(base, "Memory/package.json"));
@@ -26,7 +27,7 @@ async function localEmbedder() {
   env.useFSCache = false;
   const embed = await pipeline("feature-extraction", MODEL, { dtype: "q8", device: "cpu", local_files_only: true });
   const run = async texts => {
-    const tensor = await embed(texts, { pooling: "mean", normalize: true });
+    const tensor = await embed(texts, { pooling: zh ? "cls" : "mean", normalize: true });
     try { return tensor.tolist(); } finally { tensor.dispose(); }
   };
   run.dispose = () => embed.dispose();

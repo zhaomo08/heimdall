@@ -113,6 +113,18 @@ HEIMDALL_VECTOR=1 heimdall search "restore database backup" --json
 
 重复构建会复用内容哈希未变的文件，并清理指定范围内已删除的条目。派生缓存位于 `~/.heimdall/code-minilm-q8-v1.db`，只保存路径、节点 ID、哈希和向量。摘要取文件路径及正文开头 1400 字节，最多读取 256 KiB 的源码文件。查询按文件融合词法与向量排名，仍用原查询复核正文。缺少缓存或模型时保留词法结果。Memmy 前置 Hook 默认禁用向量。详见[协作优化与验证计划](docs/context-routing-plan.md)。
 
+### 中文召回实验
+
+可选使用 [Xenova/bge-small-zh-v1.5](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781) 的本地量化 ONNX。模型目录为 `~/.heimdall/models/Xenova/bge-small-zh-v1.5`，保留仓库内的配置、分词器及 `onnx/model_quantized.onnx` 相对路径。BGE 使用 CLS 池化，MiniLM 使用均值池化，二者独立缓存，检索和建库使用同一环境变量。
+
+```bash
+HEIMDALL_VECTOR_MODEL=bge-small-zh heimdall vector-index ~/AI/heimdall/bin/lib
+HEIMDALL_VECTOR_MODEL=bge-small-zh HEIMDALL_VECTOR=1 heimdall search "主仓库与工作区的差异文件" --json
+node scripts/eval-zh.mjs
+```
+
+评测脚本在临时 HOME 内只索引本仓库 bin/lib，逐次运行 [16 条中文查询](eval/context-zh.json)，输出首位、前三、前三内强匹配命中和中位耗时。模型错误会终止评测。普通检索仍允许回退。当前样本中，词法、MiniLM 融合、BGE 融合分别有 4、5、7 条进入前三，三者的强匹配均只有 1 条。仅供在本仓库重测，前置 Hook 维持原来的强匹配门槛。
+
 ## 接入编程助手
 
 可以直接调用 CLI，也可以在支持 MCP stdio 的客户端中注册以下服务。将示例中的两个绝对路径换成本机路径。

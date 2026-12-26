@@ -37,6 +37,7 @@ switch (cmd) {
         const { vectorRetrieve } = await import("./lib/vector-search.mjs");
         results = await vectorRetrieve(store, positional[0], results, limit, scope);
       } catch (error) {
+        if (process.env.HEIMDALL_VECTOR_STRICT === "1") throw error;
         console.error("向量召回不可用，保留词法结果", error.message);
       }
     }
