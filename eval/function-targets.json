@@ -1,0 +1,18 @@
+{
+  "adapters.mjs": ["installAdapter", "detectHarnesses"],
+  "hints.mjs": ["emitHint", "ingestHints"],
+  "ingest-email.mjs": ["ingestEmail", "parseEmailJson", "renderEmailCard"],
+  "depth.mjs": ["depthFor", "matchRoot"],
+  "lock.mjs": ["acquire"],
+  "snapshot.mjs": ["runSnapshot", "snapshot"],
+  "kb-store.mjs": ["cjk", "queryTokens", "tokens", "search"],
+  "workspace-search.mjs": ["changedFiles", "workspaceSearch"],
+  "edit-events.mjs": ["editPaths"],
+  "vector-search.mjs": ["buildVectors", "vectorRetrieve", "fuseRanks"],
+  "reconcile.mjs": ["reconcilePath", "audit", "drain"],
+  "code-context.mjs": ["codeContext"],
+  "query-expansion.mjs": ["expandQuery", "identifierTerms"],
+  "journal.mjs": ["pendingFrom", "pendingFor", "resolvePending", "commit"],
+  "extract.mjs": ["desiredState", "runBridge"],
+  "backend.mjs": ["resolveBackend"]
+}

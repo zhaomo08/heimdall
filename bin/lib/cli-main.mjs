@@ -14,8 +14,8 @@ const USAGE = `usage: heimdall <command>
   init [--harness pi|claude-code|codex|cursor|opencode|gemini-cli|deepseek|all]   configure backend + harness hooks
   setup [--model ID | --model-path F] [--threads N] [--instances N]      hardware-fit graft config + daemon
         [--accel auto|metal|cuda|cpu] [--graftd PATH] [--skip-daemon] [--detect-only]
-  search "<query>" [-n N] [--scope S] [--workspace] [--json]     ranked + verified knowledge search
-  vector-index DIR                                            构建或刷新本机代码向量缓存\n  context "<query>"                                           前置 Hook 专用，返回最多两个可信路径
+  search "<query>" [-n N] [--scope S] [--workspace] [--functions] [--json]     ranked + verified knowledge search
+  vector-index DIR [--functions]                              构建或刷新本机代码向量缓存\n  context "<query>"                                           前置 Hook 专用，返回最多两个可信路径
   insert --title T --body B [--keywords k1,k2]                record reusable knowledge
   ingest-email [--accounts a,b] [--limit N] [--root DIR]      index mailbox (read-only via cli-email)
   doctor                                                      daemon + index health check
@@ -51,6 +51,12 @@ function checkFlags(cmd, args, allowed) {
 
 async function runSearch(args) {
   const explicit = args.slice(1).includes("--workspace");
+  const functions = args.indexOf("--functions", 1);
+  if (functions !== -1) {
+    if (explicit) throw Error("--workspace 只检索当前工作区，不能同时使用 --functions");
+    process.env.HEIMDALL_VECTOR = "functions";
+    args.splice(functions, 1);
+  }
   if (!args[0]) return sh(BIN("kb-search.sh"), args);
   const { resolveBackend } = await import("./backend.mjs");
   const { checkout, workspaceSearch } = await import("./workspace-search.mjs");
@@ -82,7 +88,7 @@ async function runSearch(args) {
     console.log(report.workspace, report.branch);
     for (const hit of report.results) {
       const location = hit.path || hit.title;
-      console.log(`[${hit.verdict}] ${location}${hit.line ? ":" + hit.line : ""}  ${hit.snippet || ""}`);
+      console.log(`[${hit.verdict}] ${location}${hit.line ? ":" + hit.line : ""}  ${hit.symbol ? hit.symbol + "  " : ""}${hit.snippet || ""}`);
     }
   }
   return 0;
@@ -597,7 +603,9 @@ export async function main(argv) {
     case "hint": return runHint(rest);
     case "vector-index": {
       const { buildVectors } = await import("./vector-search.mjs");
-      console.log(JSON.stringify(await buildVectors(rest[0])));
+      const dirs = rest.filter(arg => arg !== "--functions");
+      if (dirs.length !== 1 || dirs[0].startsWith("-")) throw Error("用法 vector-index DIR [--functions]");
+      console.log(JSON.stringify(await buildVectors(dirs[0], { functions: rest.includes("--functions") })));
       return 0;
     }
     case "context": {
@@ -605,7 +613,7 @@ export async function main(argv) {
       if (!rest[0] || rest[0].startsWith("-")) throw Error("需要检索关键词");
       console.log(JSON.stringify(codeContext(rest[0], query => {
         const proc = spawnSync("/bin/bash", [BIN("kb-search.sh"), query, "-n", "8", "--json"], {
-          env: { ...process.env, HEIMDALL_BACKEND: "sqlite" }, encoding: "utf8", timeout: 3000
+          env: { ...process.env, HEIMDALL_BACKEND: "sqlite", HEIMDALL_VECTOR: "0" }, encoding: "utf8", timeout: 3000
         });
         if (proc.status !== 0) throw Error("检索失败");
         return JSON.parse(proc.stdout).results;

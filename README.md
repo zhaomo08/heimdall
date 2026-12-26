@@ -123,6 +123,22 @@ HEIMDALL_VECTOR=1 heimdall search "restore database backup" --json
 
 重复构建会复用内容哈希未变的文件，并清理指定范围内已删除的条目。派生缓存位于 `~/.heimdall/code-minilm-q8-v1.db`，只保存路径、节点 ID、哈希和向量。摘要取文件路径及正文开头 1400 字节，最多读取 256 KiB 的源码文件。查询按文件融合词法与向量排名，仍用原查询复核正文。缺少缓存或模型时保留词法结果。Memmy 前置 Hook 默认禁用向量。详见[协作优化与验证计划](docs/context-routing-plan.md)。
 
+### 按函数查代码
+
+在已进入 SQLite 索引的源码目录上运行。无需另启服务。需要上面的本机模型，以及 `HEIMDALL_PYTHON` 或 `~/.heimdall/venv/bin/python3` 中的 Tree-sitter 和对应语言包。
+
+```bash
+heimdall vector-index ~/AI/heimdall/bin/lib --functions
+heimdall search "按中文分词并对搜索结果打分" --functions --scope heimdall/bin/lib --json -n 3
+heimdall search "queryTokens" --functions --scope heimdall/bin/lib
+```
+
+- `--functions` 使用独立缓存。MiniLM 是默认模型。建库和检索都加 `HEIMDALL_VECTOR_MODEL=bge-small-zh` 即可改用本机中文 BGE。也可为一次检索设置 `HEIMDALL_VECTOR=functions`。不加选项、未设置环境变量时仍走词法。显式 `--workspace` 是工作区文件搜索，不能和 `--functions` 同用。
+- Tree-sitter 提取 JavaScript、TypeScript、Python、Java、Go 和 Rust 的命名函数与方法，实际覆盖取决于已安装的语言包。用拆分后的名称、文件名、相邻注释与函数开头最多 800 字节做嵌入。无函数或缺少对应语法包时保留文件级候选。构建输出中 `fileOnly` 包括 `unsupported`，`encoded` 和 `reusedVectors` 分别是新算和复用的向量数。
+- 只读受监听且已入库的 UTF-8 源文件，排除凭证、软链、二进制和超过 256 KiB 的文件。缓存 `~/.heimdall/functions-*-q8-v1.db` 保存路径、节点 ID、名称、位置、哈希和向量，不保存源码正文。修改后重复建库，可复用内容未变的片段。只清理指定子树。构建失败保留上次已提交的缓存。
+- 每个文件最多返回一个候选。函数位置经磁盘哈希复核后，JSON 提供 `symbol`、`line`、`endLine`。函数命中按函数内部的原查询词计算可信度。只有向量相似或英文扩展命中时仍需检查源码。缺少或失效的向量不阻塞词法检索。使用 `HEIMDALL_VECTOR_STRICT=1` 可让缺缓存或模型的评测报错。
+- `heimdall context` 和 Memmy 前置 Hook 保持词法检索。当前数据支持人工按需查函数，尚不足以自动注入语义候选。评测口径见[协作优化与验证计划](docs/context-routing-plan.md)。
+
 ### 中文召回实验
 
 可选使用 [Xenova/bge-small-zh-v1.5](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781) 的本地量化 ONNX。模型目录为 `~/.heimdall/models/Xenova/bge-small-zh-v1.5`，保留仓库内的配置、分词器及 `onnx/model_quantized.onnx` 相对路径。BGE 使用 CLS 池化，MiniLM 使用均值池化，二者独立缓存，检索和建库使用同一环境变量。
@@ -133,7 +149,7 @@ HEIMDALL_VECTOR_MODEL=bge-small-zh HEIMDALL_VECTOR=1 heimdall search "主仓库�
 node scripts/eval-zh.mjs
 ```
 
-评测脚本在临时 HOME 内只索引本仓库 bin/lib，逐次运行 [16 条中文查询](eval/context-zh.json)，输出首位、前三、前三内强匹配命中和中位耗时。模型错误会终止评测。普通检索仍允许回退。
+评测脚本在临时 HOME 内只索引本仓库 bin/lib，逐次运行 [16 条中文查询](eval/context-zh.json)，比较词法、两种文件向量和两种函数向量，输出首位、前三、目标函数、强匹配和中位耗时。模型错误会终止评测。普通检索仍允许回退。
 
 固定 `7046a69` 的源码和索引后，改进前后词法前三命中从 4/16 提高到 12/16，首位从 4/16 提高到 11/16，强匹配保持 1/16。对更新后的 bin/lib 重新建测试索引，词法、MiniLM 融合、BGE 融合分别有 12、12、10 条进入前三。这组查询用于开发调试，结果仅代表这个样本。
 

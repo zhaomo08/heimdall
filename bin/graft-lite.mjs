@@ -33,10 +33,11 @@ switch (cmd) {
     const limit = Number(flag("--top-k", 12));
     const scope = flag("--scope", "");
     let results = store.search(positional[0], limit, scope);
-    if (process.env.HEIMDALL_VECTOR === "1") {
+    const functions = process.env.HEIMDALL_VECTOR === "functions";
+    if (functions || process.env.HEIMDALL_VECTOR === "1") {
       try {
         const { vectorRetrieve } = await import("./lib/vector-search.mjs");
-        results = await vectorRetrieve(store, positional[0], results, limit, scope);
+        results = await vectorRetrieve(store, positional[0], results, limit, scope, { functions });
       } catch (error) {
         if (process.env.HEIMDALL_VECTOR_STRICT === "1") throw error;
         console.error("向量召回不可用，保留词法结果", error.message);

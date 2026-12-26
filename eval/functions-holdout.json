@@ -1,0 +1,14 @@
+[
+  ["删除文件后如何清理所属节点", "journal.mjs", ["forget", "commit"]],
+  ["怎么判断一个文件可能包含敏感凭证", "reconcile.mjs", ["isCredentialPath"]],
+  ["应该跳过哪些临时目录", "reconcile.mjs", ["skipPath"]],
+  ["查找能运行语法树解析器的解释器", "depth.mjs", ["pythonWithTreeSitter"]],
+  ["给 Codex 写入配置文件", "adapters.mjs", ["writeCodex"]],
+  ["把补丁里的新旧路径转换成编辑提示", "edit-events.mjs", ["editPaths"]],
+  ["怎么判断锁的所有者是否还活着", "lock.mjs", ["alive", "acquire"]],
+  ["降低测试文件在搜索结果中的权重", "kb-store.mjs", ["retrievalPenalty"]],
+  ["从索引队列里取下一批任务", "journal.mjs", ["takeQueue"]],
+  ["构造全文搜索的匹配表达式", "kb-store.mjs", ["toMatch"]],
+  ["把邮箱消息渲染成卡片", "ingest-email.mjs", ["renderEmailCard"]],
+  ["合并两路排名并去重", "vector-search.mjs", ["fuseRanks"]]
+]

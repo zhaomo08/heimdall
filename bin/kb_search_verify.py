@@ -4,6 +4,7 @@ Input: argv[1]=retrieve JSON  [2]=label  [3]=scope  [4]=N  [5]=query
 Per candidate: fetch full node (body), lexical coverage vs query tokens, path existence.
 Output: ranked lines — verdict (STRONG/WEAK/STALE/NOPATH), coverage %, path, title, score.
 """
+import hashlib
 import json, os, re, subprocess, sys, tempfile, time
 
 STOP = {
@@ -174,19 +175,29 @@ def identifier_pattern(aliases):
     return re.compile(r"(?<![a-z0-9])(?:" + "|".join(patterns) + ")", re.I | re.ASCII)
 
 
-def content_evidence(path, query_tokens, alias_pattern=None):
+def content_evidence(path, query_tokens, alias_pattern=None, anchor=None):
     """Lexical coverage of query tokens against the anchored file's content.
     None = cannot read (binary/missing/oversized) -> fall back to path+body
     verdict only. Caps read at 256KB."""
     if not path or not query_tokens:
-        return None, None
+        return None, None, None
     try:
         if os.path.getsize(path) > 262144:
-            return None, None
+            return None, None, None
         with open(path, "rb") as f:
             raw = f.read(262144)
         if b"\x00" in raw[:1024]:
-            return None, None
+            return None, None, None
+        # 向量只提供候选位置。用同一次磁盘读取验证快照并在函数范围内计算原词覆盖。
+        location = None
+        if isinstance(anchor, dict) and hashlib.sha256(raw).hexdigest() == anchor.get("hash"):
+            start, end = anchor.get("start"), anchor.get("end")
+            symbol = anchor.get("symbol")
+            if (type(start) is int and type(end) is int and 0 <= start < end <= len(raw)
+                    and isinstance(symbol, str) and symbol and symbol.encode() in raw[start:end]):
+                location = dict(symbol=symbol, line=raw.count(b"\n", 0, start) + 1,
+                                endLine=raw.count(b"\n", 0, end) + 1)
+                raw = raw[start:end]
         text = raw.decode("utf-8", errors="replace")
         lines = text.splitlines()
         snippet = next((line.strip()[:160] for line in lines if any(t in line.lower() for t in query_tokens)), None)
@@ -194,9 +205,9 @@ def content_evidence(path, query_tokens, alias_pattern=None):
         if not snippet and alias_pattern:
             snippet = next((line.strip()[:160] for line in lines if alias_pattern.search(line)), None)
         text = text.lower()
-        return sum(1 for t in query_tokens if t in text) / len(query_tokens), snippet
+        return sum(1 for t in query_tokens if t in text) / len(query_tokens), snippet, location
     except OSError:
-        return None, None
+        return None, None, None
 
 
 def main():
@@ -246,9 +257,9 @@ def main():
             paths = [r["id_hex"][len("selftest:"):].rsplit(":", 1)[0]]
         alive = [p for p in paths if os.path.exists(p)]
         path = alive[0] if alive else (paths[0] if paths else "")
-        snippet = None
+        snippet = location = None
         if alive:
-            cs, snippet = content_evidence(path, qt, alias_pattern)
+            cs, snippet, location = content_evidence(path, qt, alias_pattern, r.get("anchor"))
             eff = cs if cs is not None else cov
             # 0.5 threshold: heuristic, uncalibrated — half the query tokens must
             # appear in file content. Tune only with a labeled hit set.
@@ -265,7 +276,7 @@ def main():
         # similarity; cov/verdict is a trust label, not a relevance ranking). Verdict
         # only breaks ties. This keeps the true STRONG hit on top instead of burying
         # it under a junk node whose tokens happen to lexically overlap.
-        rows.append((-(r.get("score") or 0), vrank, verdict, cov, path, title, cs if alive else None, snippet))
+        rows.append((-(r.get("score") or 0), vrank, verdict, cov, path, title, cs if alive else None, snippet, location))
 
     # dedupe by path — prefer the non-auto-sync ("edited") node for the same path
     seen = {}
@@ -282,19 +293,21 @@ def main():
     # 标题就是路径，不再重复打印。
     if json_output:
         results = []
-        for _, _, verdict, cov, path, title, cs, snippet in rows:
+        for _, _, verdict, cov, path, title, cs, snippet, location in rows:
             results.append(dict(path=path or None, title=title, verdict=verdict,
-                                snippet=snippet, contentCoverage=cs, metadataCoverage=cov))
+                                snippet=snippet, contentCoverage=cs, metadataCoverage=cov, **(location or {})))
         print(json.dumps({"results": results}, ensure_ascii=False))
         return
     print("  [%s]  STRONG=正文已核实可直接用  WEAK=未核实先看  NOPATH=手工笔记" % label)
-    for i, (vrank, nsc, verdict, cov, path, title, cs, snippet) in enumerate(rows):
+    for i, (vrank, nsc, verdict, cov, path, title, cs, snippet, location) in enumerate(rows):
         pct = int((cs if cs is not None else cov) * 100)
         name = title
         if path:
             # 符号节点标题是 "name() — /path:line"：只留 name 和行号
             m = re.match(r"^(.*?) — (%s)(:\d+)?$" % re.escape(path), title)
             name = (m.group(1) + (m.group(3) or "")) if m else ("" if title.startswith(path) else title)
+        if location:
+            name = "%s:%d" % (location["symbol"], location["line"])
         tail = ("  " + name[:100]) if name else ""
         print("  %2d. [%-6s] %3d%%  %s%s" % (i + 1, verdict, pct, path or "-", tail))
 

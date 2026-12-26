@@ -34,7 +34,8 @@ jobs:
           python-version: "3.13"
       - name: 安装符号提取和 SQLite 测试依赖
         run: |
-          python3 -m pip install tree-sitter==0.27.0 tree-sitter-python==0.25.0 sqlite-vec==0.1.9
+          python3 -m pip install tree-sitter==0.27.0 tree-sitter-python==0.25.0 sqlite-vec==0.1.9 \
+            tree-sitter-javascript==0.25.0 tree-sitter-typescript==0.23.2 tree-sitter-java==0.23.5
           echo "HEIMDALL_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
       - run: npm ci --ignore-scripts
       - name: 隔离 HOME 执行回归
