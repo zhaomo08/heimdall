@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { identifierTerms } from "../bin/lib/query-expansion.mjs";
 import { openStore, queryTokens } from "../bin/lib/kb-store.mjs";
 
@@ -45,11 +44,10 @@ test("FTS5 识别复合标识符及其后缀，保持作用域并优先混合查
 
 test("主索引、工作区和 context 只用原词核验，扩展片段以当前磁盘为准", t => {
   const repo = join(import.meta.dirname, "..");
-  const home = mkdtempSync(join(tmpdir(), "heim-zh-"));
-  const project = mkdtempSync(join(repo, "fixture-"));
+  const home = mkdtempSync(join(repo, "heim-zh-"));
+  const project = mkdtempSync(join(home, "fixture-"));
   t.after(() => {
     rmSync(home, { recursive: true, force: true });
-    rmSync(project, { recursive: true, force: true });
   });
   const env = { ...process.env, HOME: home, GRAFT_DB: join(home, ".graft/graft.db"),
     HEIMDALL_BACKEND: "sqlite", GRAFT: join(repo, "bin/graft-lite.mjs"), HEIMDALL_VECTOR: "0" };

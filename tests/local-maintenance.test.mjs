@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
@@ -11,9 +10,9 @@ import { fileURLToPath } from "node:url";
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
 const cli = join(repo, "bin", "heimdall.js");
 test("运行中的 daemon 备份两库，恢复后检索笔记并检测源文件漂移", async t => {
-  const home = mkdtempSync(join(tmpdir(), "heim-maint-"));
-  const project = mkdtempSync(join(repo, "fixture-"));
-  t.after(() => { rmSync(home, {recursive:true, force:true}); rmSync(project, {recursive:true, force:true}); });
+  const home = mkdtempSync(join(repo, "heim-maint-"));
+  const project = mkdtempSync(join(home, "fixture-"));
+  t.after(() => rmSync(home, {recursive:true, force:true}));
   const env = {...process.env, HOME: home, HEIMDALL_BACKEND: "sqlite", GRAFT: join(repo,"bin/graft-lite.mjs")};
   delete env.GRAFT_DB;
   const run = (args, options = {}) => execFileSync(process.execPath, [cli, ...args], {env, encoding:"utf8", ...options}).trim();
@@ -32,7 +31,10 @@ test("运行中的 daemon 备份两库，恢复后检索笔记并检测源文件
     const restored = join(home,"restored");
     run(["restore",snapshot,restored]);
     const restoredEnv = {...env, HOME:restored};
-    const search = q => JSON.parse(run(["search",q,"--json"], {env:restoredEnv})).results;
+    // Linux 只核验 HOME 内的源文件。检索指向恢复出的索引，doctor 仍从新 HOME 验证两库。
+    const restoredDb = join(restored, ".graft", "graft.db");
+    assert.ok(existsSync(restoredDb));
+    const search = q => JSON.parse(run(["search",q,"--json"], {env:{...env, GRAFT_DB:restoredDb}})).results;
     assert.equal(search("orionmemo")[0].verdict, "NOPATH");
     assert.equal(search("heliotrope")[0].path, file);
     assert.notEqual(spawnSync(process.execPath,[cli,"restore",snapshot,restored],{env}).status,0);
@@ -60,7 +62,7 @@ test("linked worktree 优先当前内容，保留跨库命中并忽略主仓库�
   const primary = join(base,"primary");
   const current = join(base,"current");
   const other = join(base,"other");
-  const home = join(base,"home");
+  const home = base;
   const git = (...args) => execFileSync("git",args,{stdio:"ignore"});
   git("init","-q",primary);
   writeFileSync(join(primary,"old.md"),"uniquephoton");

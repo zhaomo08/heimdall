@@ -51,10 +51,10 @@ import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("v", "${join(HERE, "..", "bin", "kb_search_verify.py")}")
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 print(json.dumps([m.extract_paths("f defined at ${self}:31"),
-                  m.extract_paths("f defined at ${HOME}/gone/x.py:9")]))`], { encoding: "utf8" });
+                  m.extract_paths("f defined at ${REPO}/gone/x.py:9")]))`], { encoding: "utf8", env: { ...process.env, HOME: REPO } });
   const [alive, dead] = JSON.parse(got);
   assert.deepEqual(alive, [self], "存在的文件应剥掉 :31");
-  assert.deepEqual(dead, [`${HOME}/gone/x.py:9`], "真不存在的路径应原样上报，交给 STALE 处理");
+  assert.deepEqual(dead, [`${REPO}/gone/x.py:9`], "真不存在的路径应原样上报，交给 STALE 处理");
 });
 
 test("信任判定层必须认中文，否则纯中文查询一律 WEAK（STRONG/WEAK 信号作废）", () => {
@@ -158,7 +158,7 @@ test("sqlite 检索输出：单分数、路径不重复，且不再逐条 spawn 
       { id_hex: "b".repeat(32), title: `Lock() — ${f}:12`, body: `Lock() defined at ${f}`, score: 8 },
     ] } };
     const out = execFileSync("python3", [join(REPO, "bin", "kb_search_verify.py"), JSON.stringify(res), "top", "", "5", "lock pid"],
-      { encoding: "utf8", env: { ...process.env, GRAFT: fake } });
+      { encoding: "utf8", env: { ...process.env, HOME: REPO, GRAFT: fake } });
     assert.ok(!existsSync(marker), "retrieve 已带 body 时不应再调 graft get");
     assert.doesNotMatch(out, /cov\d/);
     const line = out.split("\n").find((l) => l.includes(f));
