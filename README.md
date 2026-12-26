@@ -221,6 +221,14 @@ KB_QUERY_EXPANSION=0 node scripts/eval-search.mjs -v
 
 完整测试用 `npm test`，部分历史后端测试需要支持加载扩展的 Python SQLite 环境和 `sqlite-vec`。检查 TypeScript 扩展前运行 `npm ci --ignore-scripts`，再运行 `npm run typecheck`。
 
+### 按需查看 CI 结果
+
+在 GitHub Actions 选择「CI 只读分析」，保留默认选项手动运行。报告列出最近最多十次 `ci.yml` 运行的提交、状态和链接。结果显示在运行摘要中，`ci-snapshot` 工件默认保留七天。报告不读取代码正文或日志，不新建 Issue，不重跑失败任务。
+
+只有手动勾选 `analyze` 才会启动额外的 Copilot 分析，该模式需要仓库配置 `COPILOT_GITHUB_TOKEN`，可能消耗模型额度。不要将个人令牌写进工作流。未配置时使用默认报告。
+
+维护入口为 [ci-insights.md](.github/workflows/ci-insights.md)。使用 GitHub Agentic Workflows v1.4.8，运行 `node scripts/compile-insights.mjs` 重新生成并验证。编译器默认对两个辅助任务授予 OIDC 写权限，脚本将其收紧到 none，遇到未预期权限或检查失败时恢复原锁文件。直接运行 gh aw compile 会覆盖这一限制，提交前请用脚本重新生成。测试命令为 `node --test tests/ci-insights.test.mjs`。
+
 ## 来源与许可证
 
 本项目基于 Arihant Deva 的 Heimdall 0.12.4 继续开发，由 [zhaomo08/heimdall](https://github.com/zhaomo08/heimdall) 独立维护。保留原始提交历史和版权声明。项目采用 [MIT 许可证](LICENSE)，`vendor/` 中的第三方组件遵循各自的许可证。
