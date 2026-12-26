@@ -122,3 +122,20 @@ test("函数缓存锁、批次失败回滚、缺失缓存回退和软链清理",
   try { assert.equal(db.prepare("SELECT COUNT(*) AS n FROM functions WHERE path=?").get(path).n,0); }
   finally { db.close(); }
 });
+
+test("批量解析长 TypeScript 文件时保持函数名称、跨行范围和 UTF-8 偏移一致", t => {
+  if (!supports(t, ["typescript"])) return;
+  const source = Array.from({length:160}, (_,i) =>
+    "// 中文注释\nexport function run" + i + "(x: string) {\n  return x;\n}\n").join("");
+  const bytes = Buffer.from(source);
+  const batch = Array.from({length:6}, (_,i) => ({path: "file" + i + ".ts", bytes}));
+  for (const parts of parseFunctions(batch, python)) {
+    assert.equal(parts.length,160);
+    for (const [i,p] of parts.entries()) {
+      assert.equal(p.line,4*i+2);
+      assert.equal(p.endLine,4*i+4);
+      assert.equal(p.symbol,"run"+i);
+      assert.ok(bytes.toString("utf8",p.start,p.end).startsWith("function run"+i+"("));
+    }
+  }
+});

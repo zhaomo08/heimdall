@@ -2,6 +2,7 @@
 import importlib
 import json
 import sys
+from bisect import bisect_left
 from functools import lru_cache
 
 from tree_sitter import Language, Parser
@@ -32,7 +33,11 @@ def ranges(ext, text):
     parser = parser_for(language) if language else None
     if not parser:
         return None
-    stack = [parser.parse(text.encode()).root_node]
+    # 统一使用源字节偏移，避开部分 Tree-sitter 绑定读取 Point 时的崩溃。
+    source = text.encode()
+    newlines = [i for i, c in enumerate(source) if c == 10]
+    tree = parser.parse(source)
+    stack = [tree.root_node]
     found = []
     while stack:
         node = stack.pop()
@@ -50,8 +55,10 @@ def ranges(ext, text):
             continue
         if node.has_error or name.end_byte - name.start_byte > 160:
             continue
-        found.append(dict(symbol=name.text.decode(), start=node.start_byte, end=node.end_byte,
-                          line=node.start_point.row + 1, endLine=node.end_point.row + 1))
+        found.append(dict(symbol=source[name.start_byte:name.end_byte].decode(),
+                          start=node.start_byte, end=node.end_byte,
+                          line=bisect_left(newlines, node.start_byte) + 1,
+                          endLine=bisect_left(newlines, node.end_byte) + 1))
     return found
 
 

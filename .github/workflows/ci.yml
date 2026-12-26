@@ -30,12 +30,19 @@ jobs:
         with:
           node-version: 22
       - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
         with:
           python-version: "3.13"
+      - name: macOS 使用支持 SQLite 扩展的 Homebrew Python
+        if: runner.os == 'macOS'
+        run: |
+          "$(brew --prefix)/bin/python3" -m venv "$RUNNER_TEMP/heim-python"
+          echo "$RUNNER_TEMP/heim-python/bin" >> "$GITHUB_PATH"
       - name: 安装符号提取和 SQLite 测试依赖
         run: |
           python3 -m pip install tree-sitter==0.27.0 tree-sitter-python==0.25.0 sqlite-vec==0.1.9 \
             tree-sitter-javascript==0.25.0 tree-sitter-typescript==0.23.2 tree-sitter-java==0.23.5
+          python3 -c 'import sqlite3, sqlite_vec; c=sqlite3.connect(":memory:"); c.enable_load_extension(True); sqlite_vec.load(c)'
           echo "HEIMDALL_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
       - run: npm ci --ignore-scripts
       - name: 隔离 HOME 执行回归
