@@ -109,7 +109,7 @@ heimdall verify --json
 
 ## Memmy 联动
 
-在受监听的 Git 仓库或它的工作区内运行 `heimdall context "queryTokens"`。返回 JSON 中的 `repositoryId` 按主仓库路径计算，`results` 最多包含两个 `STRONG` 路径，可附行号。工作区沿用本地路径，输出不包含源码。此入口使用 SQLite，需配合支持该命令的 Memmy Hook。编辑后，`hint --stdin` 只处理写入工具的输入字段和补丁文件头，在已配置的监听范围内排除目录、凭证和软链。
+在受监听的 Git 仓库或它的工作区内运行 `heimdall context "queryTokens"`。返回 JSON 中的 `repositoryId` 按主仓库路径计算，`results` 最多包含两个 `STRONG` 路径，可附行号。默认返回绝对路径。加上 `--relative` 仅将当前目录下的文件显示为 `./路径`，父目录和跨仓库结果仍为绝对路径。行号、排序和可信度保持不变，输出不包含源码。此入口使用 SQLite，需配合支持该命令的 Memmy Hook。编辑后，`hint --stdin` 只处理写入工具的输入字段和补丁文件头，在已配置的监听范围内排除目录、凭证和软链。
 
 ### 可选的离线向量检索
 

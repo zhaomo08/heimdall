@@ -15,7 +15,7 @@ const USAGE = `usage: heimdall <command>
   setup [--model ID | --model-path F] [--threads N] [--instances N]      hardware-fit graft config + daemon
         [--accel auto|metal|cuda|cpu] [--graftd PATH] [--skip-daemon] [--detect-only]
   search "<query>" [-n N] [--scope S] [--workspace] [--functions] [--json]     ranked + verified knowledge search
-  vector-index DIR [--functions]                              构建或刷新本机代码向量缓存\n  context "<query>"                                           前置 Hook 专用，返回最多两个可信路径
+  vector-index DIR [--functions]                              构建或刷新本机代码向量缓存\n  context "<query>" [--relative]                              前置 Hook 专用，返回最多两个可信路径
   insert --title T --body B [--keywords k1,k2]                record reusable knowledge
   ingest-email [--accounts a,b] [--limit N] [--root DIR]      index mailbox (read-only via cli-email)
   doctor                                                      daemon + index health check
@@ -617,7 +617,7 @@ export async function main(argv) {
         });
         if (proc.status !== 0) throw Error("检索失败");
         return JSON.parse(proc.stdout).results;
-      })));
+      }, { relativeToCwd: rest.includes("--relative", 1) })));
       return 0;
     }
     case "search": return runSearch(rest);

@@ -85,6 +85,14 @@ test("linked worktree 优先当前内容，保留跨库命中并忽略主仓库�
   assert.match(context.repositoryId,/^[0-9a-f]{16}$/);
   assert.deepEqual(context.results.map(hit=>hit.path),report.results.map(hit=>hit.path));
   assert.ok(context.results.every(hit=>hit.verdict==="STRONG" && !("snippet" in hit)));
+  const compact = JSON.parse(run("context", "uniquephoton", "--relative"));
+  assert.deepEqual(compact, { ...context, results: [
+    { ...context.results[0], path: "./new.md" }, context.results[1],
+  ] });
+  mkdirSync(join(current, "child"));
+  const nested = JSON.parse(execFileSync(process.execPath,[cli,"context","uniquephoton","--relative"],
+    {env,cwd:join(current,"child"),encoding:"utf8"}));
+  assert.deepEqual(nested, context, "不能用上级目录或其他仓库缩写");
   const main = JSON.parse(execFileSync(process.execPath,[cli,"context","uniquephoton"],{env,cwd:primary,encoding:"utf8"}));
   assert.equal(main.repositoryId,context.repositoryId);
   assert.ok(main.results.some(hit=>hit.path===join(primary,"old.md")));
