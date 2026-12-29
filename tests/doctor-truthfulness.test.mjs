@@ -230,7 +230,12 @@ test("doctor must fail when verify says ok:false with zero drift rows", () => {
   } finally { cleanup(sb); }
 });
 
-test("doctor fails rather than printing HEALTHY when the CLI cannot be resolved", () => {
+test("doctor fails with an existing index when the CLI cannot be resolved", (t) => {
+  // 空 HOME 允许 HEALTHY (no index)。显式准备索引占位，避免依赖开发机的数据库。
+  const home = mkdtempSync(join(tmpdir(), "heimdall-doctor-index-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const db = join(home, "global.db");
+  writeFileSync(db, "");
   // The script resolves the CLI three ways (HEIMDALL_BIN, PATH, or the
   // bin/heimdall.js sibling), so the no-CLI branch is nearly unreachable in a
   // real checkout — that is deliberate portability (issue #15). This test pins
@@ -266,7 +271,7 @@ fi
   const body = tail.slice(0, tail.indexOf('HEALTH_JSON='));
   const r = spawnSync("bash", ["-c", `SCRIPT_DIR=/nonexistent\n${harness}\n${body}`], {
     encoding: "utf8", timeout: 60_000,
-    env: { ...process.env, PATH: "/usr/bin:/bin" },
+    env: { ...process.env, PATH: "/usr/bin:/bin", HOME: home, HEIMDALL_HOME: home, HEIMDALL_DB: db },
   });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   assert.doesNotMatch(out, /^\s*HEALTHY\s*$/m,
